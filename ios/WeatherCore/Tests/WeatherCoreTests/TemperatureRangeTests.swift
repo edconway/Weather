@@ -217,16 +217,18 @@ final class TemperatureRangeTests: XCTestCase {
         let now = watch.nowLabel
         XCTAssertGreaterThan(now?.y ?? 0, ringBottom)
         XCTAssertLessThanOrEqual(now?.maxY ?? 0, watch.height)
-        // Short enough that the bar and the caption stay on a watch screen.
-        XCTAssertLessThan(watch.height, 88)
 
         let near = TemperatureRangeLayout.placement(
             data: TemperatureRangeData(todayLow: 4, todayHigh: 9, current: 6, averageLow: 3, averageHigh: 8),
-            style: .widget, unit: .celsius, width: 148, seed: seed, stackedLabels: false)
+            style: .widget, unit: .celsius, width: 161, seed: seed, stackedLabels: false)
         let nearRingTop = (near.dot?.y ?? 0) - near.dotRadius - TemperatureRangeLayout.ringWidth
         XCTAssertLessThan(near.bracketLegEnd, nearRingTop - 3)
         XCTAssertLessThanOrEqual(near.nowLabel?.maxY ?? 0, near.height)
-        XCTAssertLessThan(near.height, 88)
+        // 40mm TabView content height is 141pt (screen 162×197, 28pt safe
+        // area top and bottom). Name, temperature, condition, range, footer,
+        // and the gaps between them take 80pt.
+        let chrome = 13.0 + 22 + 14 + 13 + 13 + 5
+        XCTAssertLessThanOrEqual(near.height + chrome, 141)
     }
 
     func testRowStyleIsTheBarAndDotOnly() {

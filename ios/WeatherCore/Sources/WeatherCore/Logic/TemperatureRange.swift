@@ -80,7 +80,10 @@ public enum TemperatureGaugeStyle: Equatable, Sendable {
     public var dotDiameter: Double {
         switch self {
         case .hero: return 20
-        case .row, .widget: return 14
+        case .row: return 14
+        // The watch content area is 141pt tall. A 14pt dot plus its ring
+        // does not leave room for the notes above and below it.
+        case .widget: return 8
         }
     }
 
@@ -358,7 +361,7 @@ public enum TemperatureRangeLayout {
         let historicNote = compact ? compactInk(markerSize, above: typicalInkAbove, below: typicalInkBelow) : nil
         let nowNote = compact ? compactInk(markerSize, above: nowInkAbove, below: nowInkBelow) : nil
         let noteHeight = historicNote?.height ?? 26.0
-        let bracketSpan = compact ? 10.0 : 24.0
+        let bracketSpan = compact ? 7.0 : 24.0
         let nowHeight = nowNote?.height ?? 30.0
         var historicBias = 0.0
         var nowBias = 0.0
@@ -374,10 +377,9 @@ public enum TemperatureRangeLayout {
                 labelWidth: labelWidth,
                 bounds: width)
             historicBias = historicNote?.bias ?? 0
-            // A couple of points keep the rotated ink inside the gauge.
-            y += compact ? 2 : 0
+            y += compact ? 1 : 0
             historicLabel = GaugeRect(x: center - labelWidth / 2, y: y, width: labelWidth, height: noteHeight)
-            y += noteHeight + (compact ? 2 : 4)
+            y += noteHeight + (compact ? 1 : 4)
             bracketTop = y
             y += bracketSpan
             bracketLegEnd = y
@@ -436,13 +438,12 @@ public enum TemperatureRangeLayout {
             let fitted = min(nowWidth, max(1, width - 8))
             let center = slidCenter(width / 2, labelWidth: fitted, bounds: width)
             let ringBottom = (dot?.y ?? barCenterY) + style.dotDiameter / 2 + ringWidth
-            let gap = compact ? 2.0 : 6.0
+            let gap = compact ? 1.0 : 6.0
             nowBias = nowNote?.bias ?? 0
             let wordTop = max(y + gap, ringBottom + gap)
             nowLabel = GaugeRect(x: center - fitted / 2, y: wordTop, width: fitted, height: nowHeight)
             nowText = phrase
-            // The caption's line box hangs below its ink. Keep that inside the frame.
-            y = wordTop + nowHeight + (compact ? 4 : 0)
+            y = wordTop + nowHeight + (compact ? 2 : 0)
         }
 
         let curves = bracketCurves(
@@ -526,7 +527,7 @@ public enum TemperatureRangeLayout {
     /// A watch note sized to its ink, plus a point of padding on each side.
     /// `bias` moves the text view so the ink, not the line box, fills that rect.
     private static func compactInk(_ fontSize: Double, above: Double, below: Double) -> (height: Double, bias: Double) {
-        let height = (above + below) * fontSize + 2
+        let height = (above + below) * fontSize + 1
         let inkCenter = (above - below) / 2
         let bias = (inkCenter - lineCenterEm) * fontSize
         return (height, bias)
@@ -535,7 +536,9 @@ public enum TemperatureRangeLayout {
     /// Cursive, large enough to read. The watch uses the compact size.
     static func markerFontSize(for width: Double, compact: Bool = false) -> Double {
         if compact {
-            return min(13, max(11, width / 14))
+            // Capped so the notes, bracket, bar, and caption fit in the
+            // 141pt content height of a 40mm watch.
+            return min(9, max(8, width / 18))
         }
         let room = max(72, width / 2 - 16)
         // "temperature now": 14 letters at 0.62em and one 0.34em space.
