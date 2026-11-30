@@ -224,10 +224,12 @@ final class TemperatureRangeTests: XCTestCase {
         let nearRingTop = (near.dot?.y ?? 0) - near.dotRadius - TemperatureRangeLayout.ringWidth
         XCTAssertLessThan(near.bracketLegEnd, nearRingTop - 3)
         XCTAssertLessThanOrEqual(near.nowLabel?.maxY ?? 0, near.height)
-        // 40mm TabView content height is 141pt (screen 162×197, 28pt safe
-        // area top and bottom). Name, temperature, condition, range, footer,
-        // and the gaps between them take 80pt.
-        let chrome = 13.0 + 22 + 14 + 13 + 13 + 5
+        // 40mm content height is 141pt (screen 162×197, 28pt insets).
+        // The 1b01b35 render put the footer on the bottom inset: its ink
+        // ended 6pt above y=169 and the line box ran off the screen.
+        // Name, temperature, one status line, footer, four gaps, and 10pt
+        // of clearance so that line box stays inside the inset.
+        let chrome = 14.0 + 22 + 16 + 18 + 4 + 10
         XCTAssertLessThanOrEqual(near.height + chrome, 141)
     }
 

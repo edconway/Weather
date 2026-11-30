@@ -38,14 +38,12 @@ struct NowPage: View {
                         .accessibilityHidden(true)
                 }
 
-                Text(conditions.condition.label)
-                    .font(.system(size: 12))
-                    .lineLimit(1)
-
-                Text(rangeLine(conditions))
+                // Condition and the range share one line. A second line pushed
+                // the footer into the 28pt bottom inset on a 40mm screen.
+                Text(detailLine(conditions))
                     .font(.system(size: 11))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+                    .minimumScaleFactor(0.65)
 
                 if let gauge = store.todayGauge {
                     TemperatureRangeGauge(
@@ -86,7 +84,7 @@ struct NowPage: View {
         }
         .font(.system(size: 10))
         .lineLimit(1)
-        .minimumScaleFactor(0.6)
+        .minimumScaleFactor(0.55)
     }
 
     private func degree(_ celsius: Double?) -> String {
@@ -98,6 +96,13 @@ struct NowPage: View {
         guard let celsius else { return .white }
         let rgb = TemperatureColorScale.color(celsius: celsius)
         return Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
+    }
+
+    /// Condition, today's low–high, and the usual range, on one line.
+    private func detailLine(_ conditions: CurrentConditions) -> String {
+        let range = rangeLine(conditions)
+        guard range != "—" else { return conditions.condition.label }
+        return "\(conditions.condition.label) · \(range)"
     }
 
     /// Today's low–high, then the usual range when the phone has sent it.
