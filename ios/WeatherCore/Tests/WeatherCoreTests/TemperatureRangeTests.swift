@@ -217,8 +217,16 @@ final class TemperatureRangeTests: XCTestCase {
         let now = watch.nowLabel
         XCTAssertGreaterThan(now?.y ?? 0, ringBottom)
         XCTAssertLessThanOrEqual(now?.maxY ?? 0, watch.height)
-        let font = TemperatureRangeLayout.markerFontSize(for: 170, compact: true)
-        XCTAssertGreaterThanOrEqual(now?.height ?? 0, TemperatureRangeLayout.cursiveLineHeight(font) - 0.1)
+        // Short enough that the bar and the caption stay on a watch screen.
+        XCTAssertLessThan(watch.height, 88)
+
+        let near = TemperatureRangeLayout.placement(
+            data: TemperatureRangeData(todayLow: 4, todayHigh: 9, current: 6, averageLow: 3, averageHigh: 8),
+            style: .widget, unit: .celsius, width: 148, seed: seed, stackedLabels: false)
+        let nearRingTop = (near.dot?.y ?? 0) - near.dotRadius - TemperatureRangeLayout.ringWidth
+        XCTAssertLessThan(near.bracketLegEnd, nearRingTop - 3)
+        XCTAssertLessThanOrEqual(near.nowLabel?.maxY ?? 0, near.height)
+        XCTAssertLessThan(near.height, 88)
     }
 
     func testRowStyleIsTheBarAndDotOnly() {

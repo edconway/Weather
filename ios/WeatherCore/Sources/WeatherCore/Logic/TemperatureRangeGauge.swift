@@ -204,10 +204,10 @@ struct GaugeAnnotations: View {
                         style: StrokeStyle(lineWidth: stroke, lineCap: .round, lineJoin: .round, dash: dash))
             }
             if let label = placement.historicLabel, let text = placement.historicText {
-                handwritten(text, in: label)
+                handwritten(text, in: label, bias: placement.historicBias)
             }
             if let label = placement.nowLabel, let text = placement.nowText {
-                handwritten(text, in: label, color: nowColor)
+                handwritten(text, in: label, color: nowColor, bias: placement.nowBias)
             }
             valueLabels
         }
@@ -227,13 +227,13 @@ struct GaugeAnnotations: View {
         }
     }
 
-    private func handwritten(_ text: String, in rect: GaugeRect, color: Color? = nil) -> some View {
+    private func handwritten(_ text: String, in rect: GaugeRect, color: Color? = nil, bias: Double = 0) -> some View {
         Text(text)
             .font(hand)
             .foregroundStyle(color ?? ink)
             .fixedSize()
             .rotationEffect(.degrees(rotation))
-            .position(x: rect.midX, y: rect.midY)
+            .position(x: rect.midX, y: rect.midY + bias)
     }
 
     private func value(_ text: String, in rect: GaugeRect, color: Color) -> some View {

@@ -193,6 +193,10 @@ public struct GaugePlacement: Equatable, Sendable {
     public var highText: String
     public var historicText: String?
     public var nowText: String?
+    /// Shifts a note so its ink, not the font line box, sits in the label rect.
+    /// The phone leaves this at zero.
+    public var historicBias: Double = 0
+    public var nowBias: Double = 0
 }
 
 public enum TemperatureRangeLayout {
@@ -348,11 +352,16 @@ public enum TemperatureRangeLayout {
         var historicText: String?
         let compact = style.compactNotes
         let markerSize = markerFontSize(for: width, compact: compact)
-        // Cedarville's line box is taller than the em. The watch reserves that
-        // full box so the notes are not clipped. The phone keeps its layout.
-        let noteHeight = compact ? cursiveLineHeight(markerSize) : 26.0
-        let bracketSpan = compact ? 14.0 : 24.0
-        let nowHeight = compact ? cursiveLineHeight(markerSize) : 30.0
+        // The watch reserves the ink of each note. Cedarville's line box is
+        // almost twice that tall, and using it pushed the bar off the screen.
+        // The phone keeps its own label heights.
+        let historicNote = compact ? compactInk(markerSize, above: typicalInkAbove, below: typicalInkBelow) : nil
+        let nowNote = compact ? compactInk(markerSize, above: nowInkAbove, below: nowInkBelow) : nil
+        let noteHeight = historicNote?.height ?? 26.0
+        let bracketSpan = compact ? 10.0 : 24.0
+        let nowHeight = nowNote?.height ?? 30.0
+        var historicBias = 0.0
+        var nowBias = 0.0
         if handwriting, hasAverage, let averageLow = data.averageLow, let averageHigh = data.averageHigh {
             // The phone keeps the historic-average wording. The watch says
             // "typical range" because the usual numbers are already on the line above.
@@ -364,10 +373,11 @@ public enum TemperatureRangeLayout {
                 (map(averageLow) + map(averageHigh)) / 2,
                 labelWidth: labelWidth,
                 bounds: width)
-            let tilt = compact ? cursiveTiltPad(text: historicText ?? "", fontSize: markerSize, seed: seed) : 0
-            y += tilt
+            historicBias = historicNote?.bias ?? 0
+            // A couple of points keep the rotated ink inside the gauge.
+            y += compact ? 2 : 0
             historicLabel = GaugeRect(x: center - labelWidth / 2, y: y, width: labelWidth, height: noteHeight)
-            y += noteHeight + (compact ? 4 + tilt : 4)
+            y += noteHeight + (compact ? 2 : 4)
             bracketTop = y
             y += bracketSpan
             bracketLegEnd = y
@@ -376,7 +386,8 @@ public enum TemperatureRangeLayout {
             bracketNarrow = abs((bracketHighX ?? 0) - (bracketLowX ?? 0)) < (compact ? 28 : 40)
             if compact {
                 // The dot and its ring stand above the thin track. Keep the
-                // bracket above that ring, not merely above the bar.
+                // bracket above that ring even when the usual range covers
+                // the current temperature.
                 let markTop = hasCurrent
                     ? style.dotDiameter / 2 + ringWidth
                     : style.trackHeight / 2
@@ -425,12 +436,13 @@ public enum TemperatureRangeLayout {
             let fitted = min(nowWidth, max(1, width - 8))
             let center = slidCenter(width / 2, labelWidth: fitted, bounds: width)
             let ringBottom = (dot?.y ?? barCenterY) + style.dotDiameter / 2 + ringWidth
-            let gap = compact ? 4.0 : 6.0
-            let tilt = compact ? cursiveTiltPad(text: phrase, fontSize: markerSize, seed: seed) : 0
-            let wordTop = max(y + gap, ringBottom + gap + tilt)
+            let gap = compact ? 2.0 : 6.0
+            nowBias = nowNote?.bias ?? 0
+            let wordTop = max(y + gap, ringBottom + gap)
             nowLabel = GaugeRect(x: center - fitted / 2, y: wordTop, width: fitted, height: nowHeight)
             nowText = phrase
-            y = wordTop + nowHeight + tilt + (compact ? 2 : 0)
+            // The caption's line box hangs below its ink. Keep that inside the frame.
+            y = wordTop + nowHeight + (compact ? 4 : 0)
         }
 
         let curves = bracketCurves(
@@ -467,7 +479,9 @@ public enum TemperatureRangeLayout {
             lowText: lowText,
             highText: highText,
             historicText: historicText,
-            nowText: nowText)
+            nowText: nowText,
+            historicBias: historicBias,
+            nowBias: nowBias)
     }
 
     // MARK: - Pieces
@@ -500,10 +514,22 @@ public enum TemperatureRangeLayout {
         fontSize * (1279.0 + 663.0) / 1024.0
     }
 
-    /// How far a slightly rotated note sticks out past its box, on one side.
-    private static func cursiveTiltPad(text: String, fontSize: Double, seed: TemperatureGaugeSeed) -> Double {
-        let radians = abs(labelRotation(seed: seed)) * .pi / 180
-        return textWidth(text, fontSize: fontSize, handwriting: true) * sin(radians) / 2
+    /// Ink of "typical range", in em above and below the baseline.
+    private static let typicalInkAbove = 949.0 / 1024.0
+    private static let typicalInkBelow = 502.0 / 1024.0
+    /// Ink of "temperature now".
+    private static let nowInkAbove = 949.0 / 1024.0
+    private static let nowInkBelow = 257.0 / 1024.0
+    /// Line-box centre above the baseline. Ascender 1279, descender 663.
+    private static let lineCenterEm = 308.0 / 1024.0
+
+    /// A watch note sized to its ink, plus a point of padding on each side.
+    /// `bias` moves the text view so the ink, not the line box, fills that rect.
+    private static func compactInk(_ fontSize: Double, above: Double, below: Double) -> (height: Double, bias: Double) {
+        let height = (above + below) * fontSize + 2
+        let inkCenter = (above - below) / 2
+        let bias = (inkCenter - lineCenterEm) * fontSize
+        return (height, bias)
     }
 
     /// Cursive, large enough to read. The watch uses the compact size.

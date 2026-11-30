@@ -8,7 +8,7 @@ struct NowPage: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 2) {
                 if let name = store.location?.shortName, !name.isEmpty {
                     Text(name)
                         .id(name)
@@ -20,8 +20,9 @@ struct NowPage: View {
                 if let conditions = store.conditions {
                     let tint = temperatureColor(conditions.temperature)
                     HStack(alignment: .center, spacing: 4) {
+                        // 30pt leaves room for the whole gauge on a 40 mm screen.
                         Text(degree(conditions.temperature))
-                            .font(.system(size: 36, weight: .semibold, design: .rounded))
+                            .font(.system(size: 30, weight: .semibold, design: .rounded))
                             .foregroundStyle(tint)
                             .minimumScaleFactor(0.7)
                             .lineLimit(1)
