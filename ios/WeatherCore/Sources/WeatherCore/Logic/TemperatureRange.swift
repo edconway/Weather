@@ -190,6 +190,8 @@ public struct GaugePlacement: Equatable, Sendable {
     public var highLabel: GaugeRect?
     public var combinedLabel: GaugeRect?
     public var nowLabel: GaugeRect?
+    /// Phone only. A short curve from the end of “temperature now” to the dot.
+    public var nowArrow: [GaugeCubic] = []
     public var height: Double
     public var labelRotationDegrees: Double
     public var lowText: String
@@ -445,6 +447,20 @@ public enum TemperatureRangeLayout {
             nowText = phrase
             y = wordTop + nowHeight + (compact ? 2 : 0)
         }
+        // The phone draws a short arrow from the end of the words to the dot.
+        // The watch does not.
+        let nowArrow: [GaugeCubic]
+        if !compact, let dot, let nowLabel, nowText != nil {
+            nowArrow = temperatureNowArrow(
+                label: nowLabel,
+                fontSize: markerSize,
+                rotation: labelRotation(seed: seed),
+                dot: dot,
+                ringRadius: style.dotDiameter / 2 + ringWidth,
+                seed: seed)
+        } else {
+            nowArrow = []
+        }
 
         let curves = bracketCurves(
             lowX: bracketLowX,
@@ -475,6 +491,7 @@ public enum TemperatureRangeLayout {
             highLabel: highLabel,
             combinedLabel: combinedLabel,
             nowLabel: nowLabel,
+            nowArrow: nowArrow,
             height: max(y, barRow),
             labelRotationDegrees: labelRotation(seed: seed),
             lowText: lowText,
@@ -508,6 +525,63 @@ public enum TemperatureRangeLayout {
         start = max(limitStart, start)
         end = min(limitEnd, max(start + 1, end))
         return (start, end)
+    }
+
+    /// Short handwritten arrow on the phone gauge. Starts at the right edge of
+    /// the “temperature now” ink and stops just outside the dot’s ring.
+    private static func temperatureNowArrow(
+        label: GaugeRect,
+        fontSize: Double,
+        rotation: Double,
+        dot: GaugePoint,
+        ringRadius: Double,
+        seed: TemperatureGaugeSeed
+    ) -> [GaugeCubic] {
+        // Cedarville “temperature now”: advance 7035, ink right 7089, em 1024.
+        // The final “w” sits 186 units above the baseline. The line box is
+        // centred 308 units above the baseline.
+        let advanceEm = 7035.0 / 1024.0
+        let inkRightEm = 7089.0 / 1024.0
+        let inkMidEm = 186.0 / 1024.0
+        let dx = (inkRightEm - advanceEm / 2) * fontSize
+        let dy = (lineCenterEm - inkMidEm) * fontSize
+        let radians = rotation * Double.pi / 180
+        let cosR = cos(radians)
+        let sinR = sin(radians)
+        let start = GaugePoint(
+            x: label.midX + dx * cosR + dy * sinR,
+            y: label.midY - dx * sinR + dy * cosR)
+        let vx = dot.x - start.x
+        let vy = dot.y - start.y
+        let dist = max(hypot(vx, vy), 1)
+        let gap = 2.5
+        let end = GaugePoint(
+            x: dot.x - vx / dist * (ringRadius + gap),
+            y: dot.y - vy / dist * (ringRadius + gap))
+        let nx = -vy / dist
+        let ny = vx / dist
+        let bow = 4 + unit(seed: seed, salt: 7) * 3
+        let side = unit(seed: seed, salt: 8) < 0.5 ? -1.0 : 1.0
+        let shaft = GaugeCubic(
+            start: start,
+            c1: GaugePoint(x: start.x + vx * 0.3 + nx * bow * side, y: start.y + vy * 0.3 + ny * bow * side),
+            c2: GaugePoint(x: start.x + vx * 0.68 + nx * bow * 0.3 * side, y: start.y + vy * 0.68 + ny * bow * 0.3 * side),
+            end: end)
+        let tx = (end.x - shaft.c2.x) / max(hypot(end.x - shaft.c2.x, end.y - shaft.c2.y), 1)
+        let ty = (end.y - shaft.c2.y) / max(hypot(end.x - shaft.c2.x, end.y - shaft.c2.y), 1)
+        func barb(degrees: Double, length: Double) -> GaugeCubic {
+            let angle = degrees * Double.pi / 180
+            let rx = -tx
+            let ry = -ty
+            let px = rx * cos(angle) + ry * sin(angle)
+            let py = -rx * sin(angle) + ry * cos(angle)
+            let tip = GaugePoint(x: end.x + px * length, y: end.y + py * length)
+            let bend = GaugePoint(
+                x: (end.x + tip.x) / 2 + nx * 0.8 * side,
+                y: (end.y + tip.y) / 2 + ny * 0.8 * side)
+            return GaugeCubic(start: end, c1: bend, c2: bend, end: tip)
+        }
+        return [shaft, barb(degrees: 32, length: 6.5), barb(degrees: -42, length: 5)]
     }
 
     /// Cedarville Cursive line box. Ascender 1279, descender 663, em 1024.

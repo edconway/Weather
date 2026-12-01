@@ -161,6 +161,20 @@ final class TemperatureRangeTests: XCTestCase {
             style: .widget, unit: .celsius, width: 170, seed: seed, stackedLabels: false)
         XCTAssertEqual(watch.nowText, "temperature now")
         XCTAssertEqual(watch.nowLabel?.midX ?? 0, 85, accuracy: 1)
+        XCTAssertTrue(watch.nowArrow.isEmpty)
+        XCTAssertEqual(placed.nowArrow.count, 3)
+        if let dot = placed.dot, let label = placed.nowLabel, let shaft = placed.nowArrow.first {
+            let ring = placed.dotRadius + TemperatureRangeLayout.ringWidth
+            let tip = hypot(shaft.end.x - dot.x, shaft.end.y - dot.y)
+            XCTAssertGreaterThan(tip, ring + 2)
+            XCTAssertLessThan(tip, ring + 4)
+            // The words are centred. The arrow leaves the ink, inside the
+            // wider text box, not at the box's right edge.
+            XCTAssertGreaterThan(shaft.start.x, label.midX + 40)
+            XCTAssertLessThan(shaft.start.x, label.maxX - 8)
+            XCTAssertGreaterThan(shaft.start.y, label.minY)
+            XCTAssertLessThan(shaft.start.y, label.maxY)
+        }
         let ringBottom = (watch.dot?.y ?? 0) + watch.dotRadius + TemperatureRangeLayout.ringWidth
         XCTAssertGreaterThan(watch.nowLabel?.y ?? 0, ringBottom)
     }

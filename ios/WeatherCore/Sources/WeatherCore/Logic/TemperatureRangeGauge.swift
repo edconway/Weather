@@ -214,6 +214,12 @@ struct GaugeAnnotations: View {
             if let label = placement.nowLabel, let text = placement.nowText {
                 handwritten(text, in: label, color: nowColor, bias: placement.nowBias)
             }
+            if !placement.nowArrow.isEmpty {
+                GaugeCurves(curves: placement.nowArrow)
+                    .stroke(
+                        nowColor,
+                        style: StrokeStyle(lineWidth: 1.15, lineCap: .round, lineJoin: .round))
+            }
             valueLabels
         }
     }
