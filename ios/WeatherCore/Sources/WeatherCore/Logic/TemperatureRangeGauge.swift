@@ -48,26 +48,13 @@ public struct TemperatureRangeGauge: View {
     }
 
     public var body: some View {
-        let stacked = dynamicTypeSize.isAccessibilitySize
         // Report the width the parent offers. The old 320pt layout width
         // became the view's minimum and pushed the watch page past the screen.
-        OfferedWidth(height: { offered in
-            TemperatureRangeLayout.placement(
-                data: data,
-                style: style,
-                unit: unit,
-                width: offered,
-                seed: seed,
-                stackedLabels: stacked).height
-        }) {
+        // The height is a method, not a closure in this view builder: a
+        // closure here is built as a View and does not return a CGFloat.
+        OfferedWidth(height: offeredHeight) {
             GeometryReader { geo in
-                let placement = TemperatureRangeLayout.placement(
-                    data: data,
-                    style: style,
-                    unit: unit,
-                    width: max(geo.size.width, 1),
-                    seed: seed,
-                    stackedLabels: stacked)
+                let placement = placed(width: max(geo.size.width, 1))
                 canvas(placement, width: geo.size.width)
                     .frame(width: geo.size.width, height: placement.height, alignment: .topLeading)
             }
@@ -76,6 +63,20 @@ public struct TemperatureRangeGauge: View {
         .onChange(of: seed) { _, _ in playIntro() }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(TemperatureRangeLayout.voiceOver(data, unit: unit))
+    }
+
+    private func offeredHeight(_ width: CGFloat) -> CGFloat {
+        placed(width: width).height
+    }
+
+    private func placed(width: CGFloat) -> GaugePlacement {
+        TemperatureRangeLayout.placement(
+            data: data,
+            style: style,
+            unit: unit,
+            width: width,
+            seed: seed,
+            stackedLabels: dynamicTypeSize.isAccessibilitySize)
     }
 
     private var strongContrast: Bool { contrast == .increased || gaugeIncreasedContrast }

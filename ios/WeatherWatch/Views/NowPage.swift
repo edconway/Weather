@@ -5,15 +5,25 @@ import WeatherCore
 /// and the single highest-priority anomaly badge.
 struct NowPage: View {
     let store: WatchStore
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    /// Default text size fits a 40mm page (141pt under the title). Larger
+    /// sizes use the text styles and the page scrolls.
+    private var roomy: Bool { dynamicTypeSize > .large }
 
     var body: some View {
         // The page width is the watch's width. A vertical ScrollView otherwise
         // grows to the ideal width of its text, which is wider than the screen.
         GeometryReader { geo in
-            ScrollView {
-                page
-                    .scenePadding(.horizontal)
-                    .frame(width: geo.size.width, alignment: .leading)
+            // At the default size the stack fits the page, so it is not in a
+            // scroll view. Larger text is taller than the page and scrolls.
+            ViewThatFits(in: .vertical) {
+                fitted(width: geo.size.width)
+                ScrollView {
+                    fitted(width: geo.size.width)
+                }
+                .contentMargins(.vertical, 0, for: .scrollContent)
+                .scrollBounceBehavior(.basedOnSize)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -21,24 +31,32 @@ struct NowPage: View {
         .navigationTitle("Now")
     }
 
+    private func fitted(width: CGFloat) -> some View {
+        page
+            .scenePadding(.horizontal)
+            .frame(width: width, alignment: .leading)
+    }
+
     private var page: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: roomy ? 2 : 1) {
             if let name = store.location?.shortName, !name.isEmpty {
                 Text(name)
                     .id(name)
-                    .font(.caption2)
+                    .font(roomy ? .caption2 : .system(size: 11))
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+                    .lineLimit(roomy ? 2 : 1)
+                    .minimumScaleFactor(roomy ? 1 : 0.7)
             }
 
             if let conditions = store.conditions {
                 let tint = temperatureColor(conditions.temperature)
                 HStack(alignment: .center, spacing: 4) {
                     Text(degree(conditions.temperature))
-                        .font(.system(.title3, design: .rounded, weight: .semibold))
+                        .font(roomy
+                              ? .system(.title3, design: .rounded, weight: .semibold)
+                              : .system(size: 18, weight: .semibold, design: .rounded))
                         .foregroundStyle(tint)
-                        .minimumScaleFactor(0.6)
+                        .minimumScaleFactor(0.5)
                         .lineLimit(1)
                         .accessibilityLabel(
                             "\(store.formatter.temperature(conditions.temperature)), "
@@ -47,15 +65,15 @@ struct NowPage: View {
                     Spacer(minLength: 0)
                     Image(systemName: conditions.symbolName)
                         .symbolRenderingMode(.monochrome)
-                        .font(.title3)
+                        .font(roomy ? .title3 : .system(size: 16))
                         .foregroundStyle(tint)
                         .accessibilityHidden(true)
                 }
 
                 Text(detailLine(conditions))
-                    .font(.caption2)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.7)
+                    .font(roomy ? .caption2 : .system(size: 11))
+                    .lineLimit(roomy ? 4 : 1)
+                    .minimumScaleFactor(roomy ? 1 : 0.65)
 
                 if let gauge = store.todayGauge {
                     TemperatureRangeGauge(
@@ -77,19 +95,24 @@ struct NowPage: View {
     /// `Text`, so a long badge scales instead of turning into an ellipsis.
     /// A 40mm screen is 162pt wide; one shared row was wider than that.
     private func footer(_ conditions: CurrentConditions) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        // 9pt keeps feels-like and the stats inside the 40mm page. Larger
+        // text sizes wrap onto more lines and the page scrolls.
+        let font: Font = roomy ? .caption2 : .system(size: 9)
+        let lines = roomy ? 4 : 1
+        let scale = roomy ? 1.0 : 0.5
+        return VStack(alignment: .leading, spacing: 0) {
             if let summary = summaryText(conditions) {
                 summary
-                    .font(.caption2)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.5)
+                    .font(font)
+                    .lineLimit(lines)
+                    .minimumScaleFactor(scale)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             statsText(conditions)
-                .font(.caption2)
+                .font(font)
                 .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.5)
+                .lineLimit(lines)
+                .minimumScaleFactor(scale)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
