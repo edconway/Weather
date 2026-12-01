@@ -64,27 +64,61 @@ struct NowPage: View {
         .navigationTitle("Now")
     }
 
-    /// Feels-like, the anomaly, and the three readings on one line.
+    /// Feels-like and the anomaly, then rain, wind, and UV. Each is one
+    /// `Text`, so a long badge scales instead of turning into an ellipsis.
+    /// A 40mm screen is 162pt wide; one shared row was wider than that.
     private func footer(_ conditions: CurrentConditions) -> some View {
-        HStack(spacing: 5) {
-            if conditions.feelsLike != nil {
-                Text("Feels \(store.formatter.temperatureShort(conditions.feelsLike))")
+        VStack(alignment: .leading, spacing: 0) {
+            if let summary = summaryText(conditions) {
+                summary
+                    .font(.system(size: 9))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.45)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if let badge = store.badge {
-                Text(badge.text)
-                    .foregroundStyle(badgeColor(badge.kind, temperature: conditions.temperature))
-                    .lineLimit(1)
-            } else if !store.hasContext {
-                Text("Open iPhone")
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            statGlyphs(conditions)
+            statsText(conditions)
+                .font(.system(size: 9))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .font(.system(size: 10))
-        .lineLimit(1)
-        .minimumScaleFactor(0.55)
+    }
+
+    private func summaryText(_ conditions: CurrentConditions) -> Text? {
+        let feels: Text? = conditions.feelsLike.map {
+            Text("Feels \(store.formatter.temperatureShort($0))")
+                .foregroundStyle(.secondary)
+        }
+        let badge: Text? = {
+            if let anomaly = store.badge {
+                return Text(anomaly.text)
+                    .foregroundStyle(badgeColor(anomaly.kind, temperature: conditions.temperature))
+            }
+            if !store.hasContext {
+                return Text("Open iPhone").foregroundStyle(.secondary)
+            }
+            return nil
+        }()
+        switch (feels, badge) {
+        case let (feels?, badge?): return feels + Text(" ") + badge
+        case let (feels?, nil): return feels
+        case let (nil, badge?): return badge
+        default: return nil
+        }
+    }
+
+    private func statsText(_ conditions: CurrentConditions) -> Text {
+        let rain = store.formatter.rainChance(conditions.rainChance)
+        let wind = store.formatter.wind(conditions.windSpeed)
+        let uv = store.formatter.uvIndexCompact(conditions.uvIndex)
+        let ink = Color.secondary
+        return Text(Image(systemName: "drop.fill")).foregroundStyle(ink)
+            + Text(" \(rain)  ").foregroundStyle(ink)
+            + Text(Image(systemName: "wind")).foregroundStyle(ink)
+            + Text(" \(wind)  ").foregroundStyle(ink)
+            + Text(Image(systemName: "sun.max.fill")).foregroundStyle(ink)
+            + Text(" \(uv)").foregroundStyle(ink)
     }
 
     private func degree(_ celsius: Double?) -> String {
@@ -119,23 +153,6 @@ struct NowPage: View {
               let a = store.formatter.temperatureNumber(low),
               let b = store.formatter.temperatureNumber(high) else { return "—" }
         return "\(a)–\(b)°"
-    }
-
-    private func statGlyphs(_ conditions: CurrentConditions) -> some View {
-        HStack(spacing: 4) {
-            Label(
-                store.formatter.rainChance(conditions.rainChance),
-                systemImage: "drop.fill")
-            Label(
-                store.formatter.wind(conditions.windSpeed),
-                systemImage: "wind")
-            Label(
-                store.formatter.uvIndexCompact(conditions.uvIndex),
-                systemImage: "sun.max.fill")
-        }
-        .foregroundStyle(.secondary)
-        .labelStyle(.titleAndIcon)
-        .lineLimit(1)
     }
 
     /// Sits on the temperature row. The next phone sync overwrites this choice.

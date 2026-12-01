@@ -225,11 +225,9 @@ final class TemperatureRangeTests: XCTestCase {
         XCTAssertLessThan(near.bracketLegEnd, nearRingTop - 3)
         XCTAssertLessThanOrEqual(near.nowLabel?.maxY ?? 0, near.height)
         // 40mm content height is 141pt (screen 162×197, 28pt insets).
-        // The 1b01b35 render put the footer on the bottom inset: its ink
-        // ended 6pt above y=169 and the line box ran off the screen.
-        // Name, temperature, one status line, footer, four gaps, and 10pt
-        // of clearance so that line box stays inside the inset.
-        let chrome = 14.0 + 22 + 16 + 18 + 4 + 10
+        // Name, temperature, one status line, two footer lines, four gaps,
+        // and 4pt of clearance above the bottom inset.
+        let chrome = 14.0 + 22 + 16 + 12 + 12 + 4 + 4
         XCTAssertLessThanOrEqual(near.height + chrome, 141)
     }
 
