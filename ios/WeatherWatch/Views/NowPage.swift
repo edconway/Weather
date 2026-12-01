@@ -7,10 +7,22 @@ struct NowPage: View {
     let store: WatchStore
 
     var body: some View {
-        // Scrolls when the text size or the watch case makes the stack taller
-        // than the screen. At the default size it still fits.
-        ScrollView {
-            VStack(alignment: .leading, spacing: 2) {
+        // The page width is the watch's width. A vertical ScrollView otherwise
+        // grows to the ideal width of its text, which is wider than the screen.
+        GeometryReader { geo in
+            ScrollView {
+                page
+                    .scenePadding(.horizontal)
+                    .frame(width: geo.size.width, alignment: .leading)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .containerBackground(.blue.gradient.opacity(0.25), for: .navigation)
+        .navigationTitle("Now")
+    }
+
+    private var page: some View {
+        VStack(alignment: .leading, spacing: 2) {
             if let name = store.location?.shortName, !name.isEmpty {
                 Text(name)
                     .id(name)
@@ -58,13 +70,7 @@ struct NowPage: View {
 
                 footer(conditions)
             }
-            }
-            .scenePadding(.horizontal)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .containerBackground(.blue.gradient.opacity(0.25), for: .navigation)
-        .navigationTitle("Now")
     }
 
     /// Feels-like and the anomaly, then rain, wind, and UV. Each is one

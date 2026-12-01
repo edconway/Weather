@@ -32,7 +32,6 @@ public struct TemperatureRangeGauge: View {
     @Environment(\.gaugeIncreasedContrast) private var gaugeIncreasedContrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.gaugePreviewReduceMotion) private var gaugePreviewReduceMotion
-    @State private var width: CGFloat = 320
     @State private var grown = true
     @State private var inkTrim: CGFloat = 1
 
@@ -49,26 +48,34 @@ public struct TemperatureRangeGauge: View {
     }
 
     public var body: some View {
-        let placement = TemperatureRangeLayout.placement(
-            data: data,
-            style: style,
-            unit: unit,
-            width: width,
-            seed: seed,
-            stackedLabels: dynamicTypeSize.isAccessibilitySize)
-        canvas(placement)
-            .frame(maxWidth: .infinity)
-            .frame(height: placement.height)
-            .background {
-                GeometryReader { geo in
-                    Color.clear.preference(key: GaugeWidthKey.self, value: geo.size.width)
-                }
+        let stacked = dynamicTypeSize.isAccessibilitySize
+        // Report the width the parent offers. The old 320pt layout width
+        // became the view's minimum and pushed the watch page past the screen.
+        OfferedWidth(height: { offered in
+            TemperatureRangeLayout.placement(
+                data: data,
+                style: style,
+                unit: unit,
+                width: offered,
+                seed: seed,
+                stackedLabels: stacked).height
+        }) {
+            GeometryReader { geo in
+                let placement = TemperatureRangeLayout.placement(
+                    data: data,
+                    style: style,
+                    unit: unit,
+                    width: max(geo.size.width, 1),
+                    seed: seed,
+                    stackedLabels: stacked)
+                canvas(placement, width: geo.size.width)
+                    .frame(width: geo.size.width, height: placement.height, alignment: .topLeading)
             }
-            .onPreferenceChange(GaugeWidthKey.self) { width = max($0, 1) }
-            .onAppear { playIntro() }
-            .onChange(of: seed) { _, _ in playIntro() }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(TemperatureRangeLayout.voiceOver(data, unit: unit))
+        }
+        .onAppear { playIntro() }
+        .onChange(of: seed) { _, _ in playIntro() }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(TemperatureRangeLayout.voiceOver(data, unit: unit))
     }
 
     private var strongContrast: Bool { contrast == .increased || gaugeIncreasedContrast }
@@ -91,7 +98,7 @@ public struct TemperatureRangeGauge: View {
         return Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
     }
 
-    private func canvas(_ placement: GaugePlacement) -> some View {
+    private func canvas(_ placement: GaugePlacement, width: CGFloat) -> some View {
         let markerStroke = style.drawsHandwriting
         let dash: [CGFloat] = markerStroke || strongContrast ? [] : [6, 5]
         let stroke: CGFloat = markerStroke
@@ -125,7 +132,7 @@ public struct TemperatureRangeGauge: View {
             GaugeAnnotations(
                 placement: placement,
                 ink: ink.color,
-                hand: style.drawsHandwriting ? markerFont(width: Double(width)) : .body,
+                hand: style.drawsHandwriting ? markerFont(width: Double(max(width, 1))) : .body,
                 dash: dash,
                 stroke: stroke,
                 trim: inkTrim,
@@ -242,7 +249,9 @@ struct GaugeAnnotations: View {
         Text(text)
             .font(hand)
             .foregroundStyle(color ?? ink)
-            .fixedSize()
+            .lineLimit(1)
+            .minimumScaleFactor(0.5)
+            .frame(width: rect.width, height: rect.height)
             .rotationEffect(.degrees(rotation))
             .position(x: rect.midX, y: rect.midY + bias)
     }
@@ -322,10 +331,21 @@ enum CedarvilleFont {
     }
 }
 
-private struct GaugeWidthKey: PreferenceKey {
-    static var defaultValue: CGFloat = 320
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
+/// Sizes itself to the width it is offered, and to the height of a gauge
+/// laid out at that width. The child's own ideal width is ignored, so a
+/// 320pt drawing cannot make a watch page wider than the screen.
+private struct OfferedWidth: Layout {
+    var height: (CGFloat) -> CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 0
+        return CGSize(width: width, height: width > 1 ? height(width) : 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(
+            at: CGPoint(x: bounds.minX, y: bounds.minY),
+            proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
     }
 }
 
