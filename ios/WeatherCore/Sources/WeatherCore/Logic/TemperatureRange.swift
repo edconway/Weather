@@ -436,18 +436,37 @@ public enum TemperatureRangeLayout {
         var nowLabel: GaugeRect?
         if handwriting, data.current != nil {
             let phrase = "temperature now"
-            let nowWidth = textWidth(phrase, fontSize: markerSize, handwriting: true)
-            let fitted = min(nowWidth, max(1, width - 8))
-            let center = slidCenter(width / 2, labelWidth: fitted, bounds: width)
-            let ringBottom = (dot?.y ?? barCenterY) + style.dotDiameter / 2 + ringWidth
-            let gap = compact ? 1.0 : 6.0
-            nowBias = nowNote?.bias ?? 0
-            let wordTop = max(y + gap, ringBottom + gap)
-            nowLabel = GaugeRect(x: center - fitted / 2, y: wordTop, width: fitted, height: nowHeight)
-            nowText = phrase
-            y = wordTop + nowHeight + (compact ? 2 : 0)
+            if compact {
+                // The watch keeps the words centred. It does not draw an arrow.
+                let nowWidth = textWidth(phrase, fontSize: markerSize, handwriting: true)
+                let fitted = min(nowWidth, max(1, width - 8))
+                let center = slidCenter(width / 2, labelWidth: fitted, bounds: width)
+                let ringBottom = (dot?.y ?? barCenterY) + style.dotDiameter / 2 + ringWidth
+                nowBias = nowNote?.bias ?? 0
+                let wordTop = max(y + 1, ringBottom + 1)
+                nowLabel = GaugeRect(x: center - fitted / 2, y: wordTop, width: fitted, height: nowHeight)
+                nowText = phrase
+                y = wordTop + nowHeight + 2
+            } else if let dot {
+                // The phone sits the words on the side of the dot that has
+                // room, and flips near the ends of the bar so they stay on screen.
+                let advance = nowAdvanceEm * markerSize
+                let boxHeight = nowLineBoxEm * markerSize
+                let beside = style.dotDiameter / 2 + ringWidth + 10
+                let margin = 2.0
+                let onLeft = nowLabelOnLeft(
+                    dotX: dot.x, labelWidth: advance, beside: beside, margin: margin, bounds: width)
+                var origin = onLeft ? dot.x - beside - advance : dot.x + beside
+                origin = min(max(margin, origin), max(margin, width - margin - advance))
+                let ringBottom = dot.y + style.dotDiameter / 2 + ringWidth
+                let wordTop = max(y + 6, ringBottom + 6)
+                nowBias = 0
+                nowLabel = GaugeRect(x: origin, y: wordTop, width: advance, height: boxHeight)
+                nowText = phrase
+                y = wordTop + boxHeight
+            }
         }
-        // The phone draws a short arrow from the end of the words to the dot.
+        // The phone draws a short arrow from the near end of the words to the dot.
         // The watch does not.
         let nowArrow: [GaugeCubic]
         if !compact, let dot, let nowLabel, nowText != nil {
@@ -527,8 +546,20 @@ public enum TemperatureRangeLayout {
         return (start, end)
     }
 
-    /// Short handwritten arrow on the phone gauge. Starts at the right edge of
-    /// the “temperature now” ink and stops just outside the dot’s ring.
+    /// The phone words sit beside the dot, on whichever side stays on screen.
+    private static func nowLabelOnLeft(
+        dotX: Double, labelWidth: Double, beside: Double, margin: Double, bounds: Double
+    ) -> Bool {
+        let fitsLeft = dotX - beside - labelWidth >= margin
+        let fitsRight = dotX + beside + labelWidth <= bounds - margin
+        if fitsLeft && !fitsRight { return true }
+        if fitsRight && !fitsLeft { return false }
+        return dotX >= bounds / 2
+    }
+
+    /// Short handwritten arrow on the phone. It leaves the ink of “temperature
+    /// now” at the end nearer the dot, a couple of points out, and stops just
+    /// short of the ring.
     private static func temperatureNowArrow(
         label: GaugeRect,
         fontSize: Double,
@@ -537,35 +568,41 @@ public enum TemperatureRangeLayout {
         ringRadius: Double,
         seed: TemperatureGaugeSeed
     ) -> [GaugeCubic] {
-        // Cedarville “temperature now”: advance 7035, ink right 7089, em 1024.
-        // The final “w” sits 186 units above the baseline. The line box is
-        // centred 308 units above the baseline.
-        let advanceEm = 7035.0 / 1024.0
-        let inkRightEm = 7089.0 / 1024.0
-        let inkMidEm = 186.0 / 1024.0
-        let dx = (inkRightEm - advanceEm / 2) * fontSize
-        let dy = (lineCenterEm - inkMidEm) * fontSize
-        let radians = rotation * Double.pi / 180
-        let cosR = cos(radians)
-        let sinR = sin(radians)
-        let start = GaugePoint(
-            x: label.midX + dx * cosR + dy * sinR,
-            y: label.midY - dx * sinR + dy * cosR)
+        let rightX = label.x + nowInkRightEm * fontSize
+        let leftX = label.x + nowInkLeftEm * fontSize
+        let fromRight = abs(rightX - dot.x) <= abs(leftX - dot.x)
+        let inkX = fromRight ? rightX : leftX
+        let letterMid = fromRight ? nowWMidEm : nowTMidEm
+        let inkY = label.y + nowAscenderEm * fontSize - letterMid * fontSize
+        let toward = dot.x >= inkX ? 1.0 : -1.0
+        let raw = GaugePoint(x: inkX + toward * 2.5, y: inkY)
+        let start = rotated(raw, around: GaugePoint(x: label.midX, y: label.midY), degrees: rotation)
         let vx = dot.x - start.x
         let vy = dot.y - start.y
         let dist = max(hypot(vx, vy), 1)
-        let gap = 2.5
+        let ux = vx / dist
+        let uy = vy / dist
         let end = GaugePoint(
-            x: dot.x - vx / dist * (ringRadius + gap),
-            y: dot.y - vy / dist * (ringRadius + gap))
-        let nx = -vy / dist
-        let ny = vx / dist
-        let bow = 4 + unit(seed: seed, salt: 7) * 3
-        let side = unit(seed: seed, salt: 8) < 0.5 ? -1.0 : 1.0
+            x: dot.x - ux * (ringRadius + 2.5),
+            y: dot.y - uy * (ringRadius + 2.5))
+        // Bend away from the words, and keep the curve leaving toward the dot.
+        let left = (x: -uy, y: ux)
+        let right = (x: uy, y: -ux)
+        let toWordsX = label.midX - start.x
+        let toWordsY = label.midY - start.y
+        let leftInto = left.x * toWordsX + left.y * toWordsY
+        let rightInto = right.x * toWordsX + right.y * toWordsY
+        let bowAxis = leftInto < rightInto ? left : right
+        let bow = 3.5 + unit(seed: seed, salt: 7) * 2
+        let lead = min(12, dist * 0.28)
         let shaft = GaugeCubic(
             start: start,
-            c1: GaugePoint(x: start.x + vx * 0.3 + nx * bow * side, y: start.y + vy * 0.3 + ny * bow * side),
-            c2: GaugePoint(x: start.x + vx * 0.68 + nx * bow * 0.3 * side, y: start.y + vy * 0.68 + ny * bow * 0.3 * side),
+            c1: GaugePoint(
+                x: start.x + ux * lead + bowAxis.x * bow * 0.25,
+                y: start.y + uy * lead + bowAxis.y * bow * 0.25),
+            c2: GaugePoint(
+                x: start.x + ux * dist * 0.62 + bowAxis.x * bow,
+                y: start.y + uy * dist * 0.62 + bowAxis.y * bow),
             end: end)
         let tx = (end.x - shaft.c2.x) / max(hypot(end.x - shaft.c2.x, end.y - shaft.c2.y), 1)
         let ty = (end.y - shaft.c2.y) / max(hypot(end.x - shaft.c2.x, end.y - shaft.c2.y), 1)
@@ -577,11 +614,23 @@ public enum TemperatureRangeLayout {
             let py = -rx * sin(angle) + ry * cos(angle)
             let tip = GaugePoint(x: end.x + px * length, y: end.y + py * length)
             let bend = GaugePoint(
-                x: (end.x + tip.x) / 2 + nx * 0.8 * side,
-                y: (end.y + tip.y) / 2 + ny * 0.8 * side)
+                x: (end.x + tip.x) / 2 + bowAxis.x * 0.6,
+                y: (end.y + tip.y) / 2 + bowAxis.y * 0.6)
             return GaugeCubic(start: end, c1: bend, c2: bend, end: tip)
         }
-        return [shaft, barb(degrees: 32, length: 6.5), barb(degrees: -42, length: 5)]
+        return [shaft, barb(degrees: 30, length: 6), barb(degrees: -40, length: 4.5)]
+    }
+
+    /// SwiftUI’s positive rotation is clockwise on screen, where y points down.
+    private static func rotated(_ point: GaugePoint, around center: GaugePoint, degrees: Double) -> GaugePoint {
+        let radians = degrees * Double.pi / 180
+        let dx = point.x - center.x
+        let dy = point.y - center.y
+        let cosR = cos(radians)
+        let sinR = sin(radians)
+        return GaugePoint(
+            x: center.x + dx * cosR + dy * sinR,
+            y: center.y - dx * sinR + dy * cosR)
     }
 
     /// Cedarville Cursive line box. Ascender 1279, descender 663, em 1024.
@@ -595,6 +644,16 @@ public enum TemperatureRangeLayout {
     /// Ink of "temperature now".
     private static let nowInkAbove = 949.0 / 1024.0
     private static let nowInkBelow = 257.0 / 1024.0
+    /// Cedarville “temperature now”, measured from the font. Em is 1024.
+    /// Advance 7035. The ink runs from the opening “t” (−179) to the “w” (7089).
+    private static let nowAdvanceEm = 7035.0 / 1024.0
+    private static let nowInkLeftEm = -178.69565217391303 / 1024.0
+    private static let nowInkRightEm = 7089.0 / 1024.0
+    private static let nowAscenderEm = 1279.0 / 1024.0
+    private static let nowLineBoxEm = (1279.0 + 663.0) / 1024.0
+    /// Vertical centre of the opening “t” and the closing “w”, above the baseline.
+    private static let nowTMidEm = 253.0 / 1024.0
+    private static let nowWMidEm = 186.0 / 1024.0
     /// Line-box centre above the baseline. Ascender 1279, descender 663.
     private static let lineCenterEm = 308.0 / 1024.0
 

@@ -145,38 +145,60 @@ final class TemperatureRangeTests: XCTestCase {
         XCTAssertTrue(first.allSatisfy { abs($0) >= 1 && abs($0) <= 2 })
     }
 
-    func testNowWordsSitCenteredUnderTheGauge() {
-        let placed = TemperatureRangeLayout.placement(
-            data: TemperatureRangeData(todayLow: 7, todayHigh: 10, current: 8, averageLow: 5, averageHigh: 12),
-            style: .hero, unit: .celsius, width: 320, seed: seed, stackedLabels: false)
-        let now = placed.nowLabel
-        XCTAssertEqual(placed.nowText, "temperature now")
-        XCTAssertNotNil(now)
-        XCTAssertEqual(now?.midX ?? 0, 160, accuracy: 1)
-        if let low = placed.lowLabel {
-            XCTAssertGreaterThan(now?.y ?? 0, low.maxY)
-        }
+    func testNowWordsSitBesideTheDot() {
         let watch = TemperatureRangeLayout.placement(
             data: TemperatureRangeData(todayLow: 9, todayHigh: 28, current: 28, averageLow: 4, averageHigh: 16),
             style: .widget, unit: .celsius, width: 170, seed: seed, stackedLabels: false)
         XCTAssertEqual(watch.nowText, "temperature now")
         XCTAssertEqual(watch.nowLabel?.midX ?? 0, 85, accuracy: 1)
         XCTAssertTrue(watch.nowArrow.isEmpty)
-        XCTAssertEqual(placed.nowArrow.count, 3)
-        if let dot = placed.dot, let label = placed.nowLabel, let shaft = placed.nowArrow.first {
+        let ringBottom = (watch.dot?.y ?? 0) + watch.dotRadius + TemperatureRangeLayout.ringWidth
+        XCTAssertGreaterThan(watch.nowLabel?.y ?? 0, ringBottom)
+
+        // Wide domain so the current temperature can sit at the left, the
+        // middle, or the right of the same bar.
+        func phone(_ current: Double) -> GaugePlacement {
+            TemperatureRangeLayout.placement(
+                data: TemperatureRangeData(
+                    todayLow: 10, todayHigh: 20, current: current,
+                    averageLow: 10, averageHigh: 20, scaleOverride: 0...100),
+                style: .hero, unit: .celsius, width: 360, seed: seed, stackedLabels: false)
+        }
+        let left = phone(0)
+        let middle = phone(50)
+        let right = phone(100)
+        for placed in [left, middle, right] {
+            XCTAssertEqual(placed.nowText, "temperature now")
+            XCTAssertEqual(placed.nowArrow.count, 3)
+            guard let dot = placed.dot, let label = placed.nowLabel, let shaft = placed.nowArrow.first else {
+                XCTFail("missing dot, label, or arrow")
+                continue
+            }
+            XCTAssertGreaterThanOrEqual(label.x, 0)
+            XCTAssertLessThanOrEqual(label.maxX, 360)
+            if let low = placed.lowLabel {
+                XCTAssertGreaterThan(label.y, low.maxY)
+            }
+            let onLeft = label.maxX < dot.x
+            let onRight = label.x > dot.x
+            XCTAssertTrue(onLeft || onRight)
             let ring = placed.dotRadius + TemperatureRangeLayout.ringWidth
             let tip = hypot(shaft.end.x - dot.x, shaft.end.y - dot.y)
             XCTAssertGreaterThan(tip, ring + 2)
             XCTAssertLessThan(tip, ring + 4)
-            // The words are centred. The arrow leaves the ink, inside the
-            // wider text box, not at the box's right edge.
-            XCTAssertGreaterThan(shaft.start.x, label.midX + 40)
-            XCTAssertLessThan(shaft.start.x, label.maxX - 8)
-            XCTAssertGreaterThan(shaft.start.y, label.minY)
+            // A couple of points past the near end of the words, not down
+            // below them and not back through the letters.
+            let nearEdge = onLeft ? label.maxX : label.minX
+            XCTAssertEqual(shaft.start.x, nearEdge, accuracy: 8)
+            XCTAssertGreaterThan(shaft.start.y, label.y)
             XCTAssertLessThan(shaft.start.y, label.maxY)
+            let startToDot = hypot(dot.x - shaft.start.x, dot.y - shaft.start.y)
+            let endToDot = hypot(dot.x - shaft.end.x, dot.y - shaft.end.y)
+            XCTAssertLessThan(endToDot, startToDot)
         }
-        let ringBottom = (watch.dot?.y ?? 0) + watch.dotRadius + TemperatureRangeLayout.ringWidth
-        XCTAssertGreaterThan(watch.nowLabel?.y ?? 0, ringBottom)
+        XCTAssertGreaterThan(left.nowLabel?.x ?? 0, left.dot?.x ?? 0)
+        XCTAssertLessThan(right.nowLabel?.maxX ?? 0, right.dot?.x ?? 0)
+        XCTAssertLessThan(middle.nowLabel?.maxX ?? 0, middle.dot?.x ?? 0)
     }
 
     func testAccessibilitySizeStacksTheRangeLabels() {
