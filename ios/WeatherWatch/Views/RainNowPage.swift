@@ -25,42 +25,52 @@ struct RainNowPage: View {
         return max(displayed * 1.25, formatter.precipitationValue(0.5))
     }
 
+    private var roomy: Bool { dynamicTypeSize > .large }
+
     var body: some View {
-        GeometryReader { geo in
-            ScrollView {
-                content
-                    .scenePadding(.horizontal)
-                    .frame(width: geo.size.width, alignment: .leading)
-            }
-            .scrollBounceBehavior(.basedOnSize)
+        // The scroll view is the page itself. A geometry reader around it made
+        // the tab treat the clipped bottom as fitting, so the crown never scrolled.
+        ScrollView {
+            content
+                .scenePadding(.horizontal)
+                .containerRelativeFrame(.horizontal, alignment: .leading)
+                .padding(.bottom, 8)
         }
         .containerBackground(WatchPalette.rain.opacity(0.22), for: .navigation)
         .navigationTitle("Rain")
     }
 
     private var content: some View {
-        VStack(alignment: .leading, spacing: dynamicTypeSize > .large ? 6 : 3) {
+        VStack(alignment: .leading, spacing: roomy ? 6 : 2) {
             Text("Rain now")
-                .font(.headline)
+                .font(roomy ? .headline : .body.weight(.semibold))
                 .foregroundStyle(WatchPalette.rain)
             Text(summary.detail)
-                .font(.caption)
+                .font(.caption2)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             chart
                 .frame(maxWidth: .infinity)
-                .frame(height: 78)
+                .frame(height: roomy ? 78 : 56)
 
             if !rain.alerts.isEmpty {
                 ForEach(rain.alerts) { alert in
+                    // A plain link with its own background. The system button
+                    // style is tall enough to be cut off on a 40mm screen.
                     Link(destination: alert.detailsURL) {
                         Label(alert.summary, systemImage: "exclamationmark.triangle.fill")
-                            .font(.caption2)
+                            .font(.caption2.weight(.semibold))
                             .foregroundStyle(.primary)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 6)
+                            .padding(.horizontal, 8)
+                            .background(
+                                .white.opacity(0.16),
+                                in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
+                    .buttonStyle(.plain)
                 }
             }
 
