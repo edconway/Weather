@@ -7,24 +7,26 @@ struct NowPage: View {
     let store: WatchStore
 
     var body: some View {
-        // A 40mm TabView page has 141pt of content height. This stack is sized
-        // to that, so the gauge is on screen without scrolling.
-        VStack(alignment: .leading, spacing: 1) {
+        // Scrolls when the text size or the watch case makes the stack taller
+        // than the screen. At the default size it still fits.
+        ScrollView {
+            VStack(alignment: .leading, spacing: 2) {
             if let name = store.location?.shortName, !name.isEmpty {
                 Text(name)
                     .id(name)
-                    .font(.system(size: 11))
+                    .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.7)
             }
 
             if let conditions = store.conditions {
                 let tint = temperatureColor(conditions.temperature)
                 HStack(alignment: .center, spacing: 4) {
                     Text(degree(conditions.temperature))
-                        .font(.system(size: 18, weight: .semibold, design: .rounded))
+                        .font(.system(.title3, design: .rounded, weight: .semibold))
                         .foregroundStyle(tint)
-                        .minimumScaleFactor(0.7)
+                        .minimumScaleFactor(0.6)
                         .lineLimit(1)
                         .accessibilityLabel(
                             "\(store.formatter.temperature(conditions.temperature)), "
@@ -33,17 +35,15 @@ struct NowPage: View {
                     Spacer(minLength: 0)
                     Image(systemName: conditions.symbolName)
                         .symbolRenderingMode(.monochrome)
-                        .font(.system(size: 16))
+                        .font(.title3)
                         .foregroundStyle(tint)
                         .accessibilityHidden(true)
                 }
 
-                // Condition and the range share one line. A second line pushed
-                // the footer into the 28pt bottom inset on a 40mm screen.
                 Text(detailLine(conditions))
-                    .font(.system(size: 11))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.65)
+                    .font(.caption2)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.7)
 
                 if let gauge = store.todayGauge {
                     TemperatureRangeGauge(
@@ -58,6 +58,9 @@ struct NowPage: View {
 
                 footer(conditions)
             }
+            }
+            .scenePadding(.horizontal)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .containerBackground(.blue.gradient.opacity(0.25), for: .navigation)
@@ -71,13 +74,13 @@ struct NowPage: View {
         VStack(alignment: .leading, spacing: 0) {
             if let summary = summaryText(conditions) {
                 summary
-                    .font(.system(size: 9))
+                    .font(.caption2)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.45)
+                    .minimumScaleFactor(0.5)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             statsText(conditions)
-                .font(.system(size: 9))
+                .font(.caption2)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
@@ -161,7 +164,7 @@ struct NowPage: View {
             store.imperial.toggle()
         } label: {
             Text(store.imperial ? "°F" : "°C")
-                .font(.system(size: 11, weight: .semibold))
+                .font(.caption2.weight(.semibold))
                 .foregroundStyle(.secondary)
         }
         .buttonStyle(.plain)

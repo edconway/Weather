@@ -1,3 +1,4 @@
+import CoreText
 import SwiftUI
 
 /// A spectrum coloured by degrees, today's range outlined on it, the historic
@@ -75,10 +76,14 @@ public struct TemperatureRangeGauge: View {
     private var suppressesMotion: Bool { reduceMotion || gaugePreviewReduceMotion }
 
     private func markerFont(width: Double) -> Font {
-        Font.custom(
-            "Cedarville Cursive",
-            size: TemperatureRangeLayout.markerFontSize(for: width, compact: style.compactNotes),
-            relativeTo: style.compactNotes ? .caption : .title3)
+        let size = TemperatureRangeLayout.markerFontSize(for: width, compact: style.compactNotes)
+        // The watch notes are drawn into a box sized for this exact point size.
+        // `relativeTo` would scale them with the watch's text size and overflow it.
+        // The phone keeps scaling with the title style.
+        if style.compactNotes {
+            return CedarvilleFont.font(size: size, relativeTo: nil)
+        }
+        return CedarvilleFont.font(size: size, relativeTo: .title3)
     }
 
     private func temperatureColor(_ celsius: Double) -> Color {
@@ -284,6 +289,30 @@ extension EnvironmentValues {
     var gaugePreviewReduceMotion: Bool {
         get { self[GaugePreviewReduceMotionKey.self] }
         set { self[GaugePreviewReduceMotionKey.self] = newValue }
+    }
+}
+
+/// Cedarville's PostScript name is `Cedarville-Cursive`. Asking for the
+/// family name "Cedarville Cursive" resolves in the simulator and falls
+/// back to the system font on a watch.
+enum CedarvilleFont {
+    private static let registerOnce: Void = {
+        let bundle = Bundle.main
+        let urls = [
+            bundle.url(forResource: "Cedarville-Cursive", withExtension: "ttf", subdirectory: "Fonts"),
+            bundle.url(forResource: "Cedarville-Cursive", withExtension: "ttf")
+        ].compactMap { $0 }
+        for url in urls {
+            CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+        }
+    }()
+
+    static func font(size: CGFloat, relativeTo style: Font.TextStyle?) -> Font {
+        _ = registerOnce
+        if let style {
+            return Font.custom("Cedarville-Cursive", size: size, relativeTo: style)
+        }
+        return Font.custom("Cedarville-Cursive", size: size)
     }
 }
 
