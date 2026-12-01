@@ -141,4 +141,53 @@ final class AppleWeatherTests: XCTestCase {
         XCTAssertEqual(decodedFailure.failure, .notAuthorised)
         XCTAssertTrue(decodedFailure.displayMinutes.isEmpty)
     }
+
+    func testIsRainingNowFollowsTheMinuteCoveringNow() {
+        let shower = (0..<20).map { point($0, intensity: $0 < 8 ? 1.2 : 0) }
+        XCTAssertTrue(AppleWeatherStatus.isRainingNow(minutes: shower, at: date(9, 3)))
+        XCTAssertFalse(AppleWeatherStatus.isRainingNow(minutes: shower, at: date(9, 12)))
+
+        let later = (0..<20).map { point($0, intensity: $0 >= 10 ? 2 : 0) }
+        XCTAssertFalse(AppleWeatherStatus.isRainingNow(minutes: later, at: date(9, 0)))
+        XCTAssertTrue(AppleWeatherStatus.isRainingNow(minutes: later, at: date(9, 14)))
+        XCTAssertNil(snapshot(minutes: later).rainForWatch(at: date(9, 0)))
+        XCTAssertNotNil(snapshot(minutes: shower).rainForWatch(at: date(9, 2)))
+        XCTAssertNil(snapshot(minutes: shower).rainForWatch(at: date(9, 11)))
+    }
+
+    func testRainPageIsAbsentUnlessItIsRainingHere() throws {
+        let here = WeatherLocation(latitude: 51.5, longitude: -0.12, name: "London", source: .custom)
+        let rain = try XCTUnwrap(snapshot(minutes: [point(0, intensity: 1)]).rainForWatch(at: date(9, 0)))
+        let payload = WatchSyncPayload(
+            latitude: here.latitude, longitude: here.longitude, name: here.name,
+            imperial: false, dailyAvg: [], monthlyNormals: [], wbAvgByHour: [],
+            generatedAt: date(9, 0), rainNow: rain)
+        XCTAssertEqual(
+            WatchRainGate.page(payload: payload, location: here, now: date(9, 0))?.minutes.count,
+            1)
+        let elsewhere = WeatherLocation(latitude: 40.7, longitude: -74, name: "New York", source: .custom)
+        XCTAssertNil(WatchRainGate.page(payload: payload, location: elsewhere, now: date(9, 0)))
+        let dry = WatchSyncPayload(
+            latitude: here.latitude, longitude: here.longitude, name: here.name,
+            imperial: false, dailyAvg: [], monthlyNormals: [], wbAvgByHour: [],
+            generatedAt: date(9, 0))
+        XCTAssertNil(WatchRainGate.page(payload: dry, location: here, now: date(9, 0)))
+        XCTAssertTrue(dry.isEmpty)
+        XCTAssertFalse(payload.isEmpty)
+    }
+
+    func testOlderWatchPayloadWithoutRainDecodes() throws {
+        let payload = WatchSyncPayload(
+            latitude: 51.5, longitude: -0.12, name: "London",
+            imperial: false, dailyAvg: [], monthlyNormals: [], wbAvgByHour: [],
+            generatedAt: date(9, 0), rainNow: nil)
+        let encoded = try JSONEncoder().encode(payload)
+        let object = try JSONSerialization.jsonObject(with: encoded) as! [String: Any]
+        var stripped = object
+        stripped.removeValue(forKey: "rainNow")
+        let data = try JSONSerialization.data(withJSONObject: stripped)
+        let decoded = try JSONDecoder().decode(WatchSyncPayload.self, from: data)
+        XCTAssertNil(decoded.rainNow)
+        XCTAssertEqual(decoded.name, "London")
+    }
 }

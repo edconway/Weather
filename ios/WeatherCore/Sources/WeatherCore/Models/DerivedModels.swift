@@ -257,11 +257,15 @@ public struct WatchSyncPayload: Codable, Sendable, Equatable {
     /// payloads (wet-bulb-only) still load.
     public let tempAvgByHour: [Double?]
     public let generatedAt: Date
+    /// WeatherKit rain for this place, only while it is raining now.
+    /// Missing on older payloads, which simply have no rain page.
+    public let rainNow: WatchRainNow?
 
     public init(
         latitude: Double, longitude: Double, name: String, imperial: Bool,
         dailyAvg: [DayNormal], monthlyNormals: [MonthNormal], wbAvgByHour: [Double?],
-        tempAvgByHour: [Double?] = [], generatedAt: Date
+        tempAvgByHour: [Double?] = [], generatedAt: Date,
+        rainNow: WatchRainNow? = nil
     ) {
         self.latitude = latitude
         self.longitude = longitude
@@ -272,6 +276,7 @@ public struct WatchSyncPayload: Codable, Sendable, Equatable {
         self.wbAvgByHour = wbAvgByHour
         self.tempAvgByHour = tempAvgByHour
         self.generatedAt = generatedAt
+        self.rainNow = rainNow
     }
 
     public init(from decoder: Decoder) throws {
@@ -285,6 +290,7 @@ public struct WatchSyncPayload: Codable, Sendable, Equatable {
         wbAvgByHour = try c.decode([Double?].self, forKey: .wbAvgByHour)
         tempAvgByHour = try c.decodeIfPresent([Double?].self, forKey: .tempAvgByHour) ?? []
         generatedAt = try c.decode(Date.self, forKey: .generatedAt)
+        rainNow = try c.decodeIfPresent(WatchRainNow.self, forKey: .rainNow)
     }
 
     public var location: WeatherLocation {

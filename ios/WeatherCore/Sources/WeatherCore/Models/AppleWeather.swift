@@ -102,6 +102,49 @@ public struct AppleWeatherSnapshot: Codable, Sendable, Equatable {
         guard failure == nil, minuteAvailability == .available, !minutes.isEmpty else { return [] }
         return minutes
     }
+
+    /// The slice the phone sends the watch. Nil unless WeatherKit says rain
+    /// is falling now and the minute series has not expired.
+    public func rainForWatch(at now: Date) -> WatchRainNow? {
+        let shown = displayMinutes
+        guard expiresAt > now, AppleWeatherStatus.isRainingNow(minutes: shown, at: now) else {
+            return nil
+        }
+        return WatchRainNow(
+            minutes: shown,
+            alerts: alerts,
+            serviceName: attribution?.serviceName ?? "Apple Weather",
+            legalPageURL: attribution?.legalPageURL,
+            fetchedAt: fetchedAt,
+            expiresAt: expiresAt)
+    }
+}
+
+/// WeatherKit minute rain the phone has already fetched, small enough to sync.
+/// Absent when it is not raining now, so the watch never shows an empty page.
+public struct WatchRainNow: Codable, Sendable, Equatable {
+    public var minutes: [AppleMinutePoint]
+    public var alerts: [AppleWeatherAlert]
+    public var serviceName: String
+    public var legalPageURL: URL?
+    public var fetchedAt: Date
+    public var expiresAt: Date
+
+    public init(
+        minutes: [AppleMinutePoint],
+        alerts: [AppleWeatherAlert],
+        serviceName: String,
+        legalPageURL: URL?,
+        fetchedAt: Date,
+        expiresAt: Date
+    ) {
+        self.minutes = minutes
+        self.alerts = alerts
+        self.serviceName = serviceName
+        self.legalPageURL = legalPageURL
+        self.fetchedAt = fetchedAt
+        self.expiresAt = expiresAt
+    }
 }
 
 public struct SourceStatusLine: Equatable, Sendable {
@@ -215,6 +258,20 @@ public enum AppleWeatherStatus {
         return SourceStatusLine(
             text: "Forecast & climate history — Open-Meteo · last updated \(day) \(clock)",
             badge: isStale ? "Offline" : "Live")
+    }
+
+    /// True when the minute covering `now` has precipitation falling.
+    /// Rain later in the hour does not count, and a dry minute now hides the
+    /// watch page even if the hour opened wet.
+    public static func isRainingNow(minutes: [AppleMinutePoint], at now: Date) -> Bool {
+        guard !minutes.isEmpty else { return false }
+        let cutoff = now.addingTimeInterval(5)
+        if let covering = minutes.last(where: { $0.date <= cutoff }) {
+            return covering.intensityMillimetresPerHour > 0
+        }
+        guard let first = minutes.first else { return false }
+        return first.intensityMillimetresPerHour > 0
+            && first.date.timeIntervalSince(now) < 60
     }
 
     public static func summary(

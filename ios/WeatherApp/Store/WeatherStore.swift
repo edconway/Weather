@@ -314,6 +314,7 @@ final class WeatherStore {
         guard !Task.isCancelled, currentKey == target.cacheKey else { return }
         appleWeather = fetched
         applePointLabel = precise
+        onDataChanged?()
     }
 
     private func loadHourlyNormals(for target: WeatherLocation) async {

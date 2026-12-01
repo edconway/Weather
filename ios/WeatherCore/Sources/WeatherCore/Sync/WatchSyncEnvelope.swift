@@ -82,6 +82,7 @@ extension WatchSyncPayload {
         tempBand: TempBand?,
         climatology: Climatology?,
         hourlyNormals: HourlyNormals?,
+        rainNow: WatchRainNow? = nil,
         generatedAt: Date = Date()
     ) {
         self.init(
@@ -93,12 +94,34 @@ extension WatchSyncPayload {
             monthlyNormals: climatology?.months ?? [],
             wbAvgByHour: hourlyNormals?.wetBulb.avgByHour ?? [],
             tempAvgByHour: hourlyNormals?.temp.avgByHour ?? [],
-            generatedAt: generatedAt)
+            generatedAt: generatedAt,
+            rainNow: rainNow)
     }
 
     /// Nothing useful to send yet.
     public var isEmpty: Bool {
         dailyAvg.isEmpty && monthlyNormals.isEmpty
             && wbAvgByHour.isEmpty && tempAvgByHour.isEmpty
+            && rainNow == nil
+    }
+}
+
+public enum WatchRainGate {
+    /// The rain page, or nil when WeatherKit is not saying it is raining at
+    /// `now` for this place. A missing or expired series stays nil so the
+    /// watch does not show an empty page.
+    public static func page(
+        payload: WatchSyncPayload?,
+        location: WeatherLocation?,
+        now: Date
+    ) -> WatchRainNow? {
+        guard let payload, let location,
+              WatchSyncEnvelope.isApplicable(payload, to: location),
+              let rain = payload.rainNow,
+              rain.expiresAt > now,
+              !rain.minutes.isEmpty,
+              AppleWeatherStatus.isRainingNow(minutes: rain.minutes, at: now)
+        else { return nil }
+        return rain
     }
 }
