@@ -161,6 +161,28 @@ final class AppleWeatherTests: XCTestCase {
         XCTAssertNil(snapshot(minutes: [], availability: .available).rainForWatch(at: date(9, 0)))
     }
 
+    func testRainForWatchCarriesTheAppleMark() throws {
+        let light = URL(string: "https://weatherkit.apple.com/assets/light")!
+        let dark = URL(string: "https://weatherkit.apple.com/assets/dark")!
+        let snap = AppleWeatherSnapshot(
+            minutes: [point(0, intensity: 1)],
+            alerts: [],
+            minuteAvailability: .available,
+            failure: nil,
+            attribution: AppleWeatherAttribution(
+                serviceName: "Apple Weather",
+                legalPageURL: nil,
+                legalAttributionText: nil,
+                markLightURL: light,
+                markDarkURL: dark),
+            fetchedAt: date(9, 0),
+            expiresAt: date(9, 10))
+        let rain = try XCTUnwrap(snap.rainForWatch(at: date(9, 0)))
+        XCTAssertEqual(rain.markLightURL, light)
+        XCTAssertEqual(rain.markDarkURL, dark)
+        XCTAssertEqual(rain.serviceName, "Apple Weather")
+    }
+
     func testRainPageIsAbsentUnlessItIsRainingHere() throws {
         let here = WeatherLocation(latitude: 51.5, longitude: -0.12, name: "London", source: .custom)
         let rain = try XCTUnwrap(snapshot(minutes: [point(0, intensity: 1)]).rainForWatch(at: date(9, 0)))

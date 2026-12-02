@@ -1,5 +1,6 @@
 import Charts
 import SwiftUI
+import WatchKit
 import WeatherCore
 
 /// First watch page while the iPhone is showing WeatherKit rain.
@@ -10,6 +11,7 @@ struct RainNowPage: View {
     let timeZone: TimeZone
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.colorScheme) private var colorScheme
 
     private var summary: (headline: String, detail: String) {
         AppleWeatherStatus.summary(
@@ -27,45 +29,84 @@ struct RainNowPage: View {
 
     private var roomy: Bool { dynamicTypeSize > .large }
 
+    private var markURL: URL? {
+        colorScheme == .dark
+            ? (rain.markDarkURL ?? rain.markLightURL)
+            : (rain.markLightURL ?? rain.markDarkURL)
+    }
+
     var body: some View {
-        // The scroll view is the page itself. A geometry reader around it made
-        // the tab treat the clipped bottom as fitting, so the crown never scrolled.
-        ScrollView {
-            content
-                .scenePadding(.horizontal)
-                .containerRelativeFrame(.horizontal, alignment: .leading)
-                .padding(.bottom, 8)
+        // Same glass measurement as the Now page: under the clock, above the
+        // curve, and clear of the page dots. The chart takes the spare height.
+        // Larger text is taller than a 40mm glass and scrolls.
+        GeometryReader { geo in
+            let screen = WKInterfaceDevice.current().screenBounds
+            let column = WatchNowColumn(
+                reportedWidth: geo.size.width,
+                screenWidth: screen.width,
+                safeLeading: geo.safeAreaInsets.leading,
+                safeTrailing: geo.safeAreaInsets.trailing)
+            let span = WatchVerticalSpan(
+                reportedHeight: geo.size.height,
+                screenHeight: screen.height,
+                safeTop: geo.safeAreaInsets.top,
+                safeBottom: geo.safeAreaInsets.bottom)
+            ViewThatFits(in: .vertical) {
+                fitted(column, span: span, minChart: roomy ? 52 : 64)
+                ScrollView {
+                    fitted(column, span: span, minChart: roomy ? 72 : 96)
+                }
+                .contentMargins(.vertical, 0, for: .scrollContent)
+                .scrollBounceBehavior(.basedOnSize)
+            }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .ignoresSafeArea(edges: .vertical)
         .containerBackground(WatchPalette.rain.opacity(0.22), for: .navigation)
         .navigationTitle("Rain")
     }
 
-    private var content: some View {
-        VStack(alignment: .leading, spacing: roomy ? 6 : 2) {
+    private func fitted(
+        _ column: WatchNowColumn, span: WatchVerticalSpan, minChart: CGFloat
+    ) -> some View {
+        RainChartColumn(
+            spacing: roomy ? 4 : 2,
+            minChart: minChart,
+            top: span.top,
+            bottom: span.bottom
+        ) {
             Text(summary.headline)
-                .font(roomy ? .headline : .body.weight(.semibold))
+                .font(roomy ? .headline : .system(size: 16, weight: .semibold))
                 .foregroundStyle(WatchPalette.rain)
                 .fixedSize(horizontal: false, vertical: true)
             Text(summary.detail)
-                .font(.caption2)
+                .font(roomy ? .caption2 : .system(size: 12))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-
             chart
-                .frame(maxWidth: .infinity)
-                .frame(height: roomy ? 78 : 56)
+            alerts
+            sourceLine
+        }
+        .frame(width: column.content, alignment: .leading)
+        .padding(.leading, column.leading)
+        .padding(.trailing, column.trailing)
+        .frame(width: column.outer, alignment: .topLeading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilitySentence)
+    }
 
-            if !rain.alerts.isEmpty {
+    @ViewBuilder
+    private var alerts: some View {
+        if !rain.alerts.isEmpty {
+            VStack(alignment: .leading, spacing: roomy ? 4 : 2) {
                 ForEach(rain.alerts) { alert in
-                    // A plain link with its own background. The system button
-                    // style is tall enough to be cut off on a 40mm screen.
                     Link(destination: alert.detailsURL) {
                         Label(alert.summary, systemImage: "exclamationmark.triangle.fill")
-                            .font(.caption2.weight(.semibold))
+                            .font(roomy ? .caption2.weight(.semibold) : .system(size: 12, weight: .semibold))
                             .foregroundStyle(.primary)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.vertical, 6)
+                            .padding(.vertical, roomy ? 5 : 4)
                             .padding(.horizontal, 8)
                             .background(
                                 .white.opacity(0.16),
@@ -74,12 +115,42 @@ struct RainNowPage: View {
                     .buttonStyle(.plain)
                 }
             }
+        }
+    }
 
-            attribution
+    /// The iPhone source line: the Apple Weather mark, or the logo and the
+    /// service name. Not a button.
+    private var sourceLine: some View {
+        HStack(spacing: 3) {
+            if let markURL {
+                AsyncImage(url: markURL) { phase in
+                    switch phase {
+                    case .success(let image):
+                        image.resizable().scaledToFit()
+                    default:
+                        appleWordmark
+                    }
+                }
+                .frame(height: 14, alignment: .leading)
+                .frame(maxWidth: 120, alignment: .leading)
+            } else {
+                appleWordmark
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilitySentence)
+        .accessibilityHidden(true)
+    }
+
+    private var appleWordmark: some View {
+        HStack(spacing: 3) {
+            Image(systemName: "apple.logo")
+                .font(.system(size: 11))
+            Text(rain.serviceName)
+                .font(.system(size: 11))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .foregroundStyle(.secondary)
     }
 
     private var chart: some View {
@@ -120,8 +191,9 @@ struct RainNowPage: View {
             }
         }
         .chartPlotStyle { plot in
-            plot.frame(maxWidth: .infinity)
+            plot.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var axisDates: [Date] {
@@ -137,27 +209,77 @@ struct RainNowPage: View {
         return String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
     }
 
-    @ViewBuilder
-    private var attribution: some View {
-        if let url = rain.legalPageURL {
-            Link(destination: url) {
-                Text(rain.serviceName)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-        } else {
-            Text(rain.serviceName)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-        }
-    }
-
     private var accessibilitySentence: String {
         var sentence = "\(summary.headline). \(summary.detail). \(rain.serviceName)."
         for alert in rain.alerts {
             sentence += " \(alert.summary)."
         }
         return sentence
+    }
+}
+
+/// Headline, peak, chart, alert, and the source line. Extra glass height is
+/// given to the chart. The alert and the source line keep their own height,
+/// so a short watch does not crop them to make the chart taller.
+private struct RainChartColumn: Layout {
+    var spacing: CGFloat
+    var minChart: CGFloat
+    var top: CGFloat
+    var bottom: CGFloat
+
+    private let chartIndex = 2
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 0
+        let needed = top + bottom + rowHeight(subviews, width: width, chart: minChart)
+        let height: CGFloat
+        if let offered = proposal.height, offered.isFinite, needed <= offered {
+            height = offered
+        } else {
+            height = needed
+        }
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let width = bounds.width
+        let others = rowHeight(subviews, width: width, chart: 0)
+        let inner = max(0, bounds.height - top - bottom)
+        let chart = max(minChart, inner - others)
+        var y = bounds.minY + top
+        var placed = false
+        for index in subviews.indices {
+            let height = index == chartIndex ? chart : measured(subviews[index], width: width)
+            guard height > 0.5 else { continue }
+            if placed { y += spacing }
+            subviews[index].place(
+                at: CGPoint(x: bounds.minX, y: y),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: width, height: height))
+            y += height
+            placed = true
+        }
+    }
+
+    /// Heights of the rows, plus the gaps between the ones that are visible.
+    /// A chart height of 0 still keeps its gap, so the remainder math matches
+    /// the placed stack.
+    private func rowHeight(_ subviews: Subviews, width: CGFloat, chart: CGFloat) -> CGFloat {
+        var total: CGFloat = 0
+        var seen = false
+        for index in subviews.indices {
+            let height = index == chartIndex ? chart : measured(subviews[index], width: width)
+            let visible = index == chartIndex || height > 0.5
+            guard visible else { continue }
+            if seen { total += spacing }
+            total += max(height, 0)
+            seen = true
+        }
+        return total
+    }
+
+    private func measured(_ subview: LayoutSubview, width: CGFloat) -> CGFloat {
+        subview.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
     }
 }
 

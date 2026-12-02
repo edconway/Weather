@@ -114,6 +114,8 @@ public struct AppleWeatherSnapshot: Codable, Sendable, Equatable {
             alerts: alerts,
             serviceName: attribution?.serviceName ?? "Apple Weather",
             legalPageURL: attribution?.legalPageURL,
+            markLightURL: attribution?.markLightURL,
+            markDarkURL: attribution?.markDarkURL,
             fetchedAt: fetchedAt,
             expiresAt: expiresAt)
     }
@@ -127,6 +129,9 @@ public struct WatchRainNow: Codable, Sendable, Equatable {
     public var alerts: [AppleWeatherAlert]
     public var serviceName: String
     public var legalPageURL: URL?
+    /// Apple Weather combined mark, the same images the iPhone source line uses.
+    public var markLightURL: URL?
+    public var markDarkURL: URL?
     public var fetchedAt: Date
     public var expiresAt: Date
 
@@ -135,6 +140,8 @@ public struct WatchRainNow: Codable, Sendable, Equatable {
         alerts: [AppleWeatherAlert],
         serviceName: String,
         legalPageURL: URL?,
+        markLightURL: URL? = nil,
+        markDarkURL: URL? = nil,
         fetchedAt: Date,
         expiresAt: Date
     ) {
@@ -142,6 +149,8 @@ public struct WatchRainNow: Codable, Sendable, Equatable {
         self.alerts = alerts
         self.serviceName = serviceName
         self.legalPageURL = legalPageURL
+        self.markLightURL = markLightURL
+        self.markDarkURL = markDarkURL
         self.fetchedAt = fetchedAt
         self.expiresAt = expiresAt
     }
