@@ -17,17 +17,23 @@ struct NowPage: View {
         // corners and the page-indicator column, so laying the stack out at
         // it stretches the page past the real content area.
         GeometryReader { geo in
+            let screen = WKInterfaceDevice.current().screenBounds
             let column = WatchNowColumn(
                 reportedWidth: geo.size.width,
-                screenWidth: WKInterfaceDevice.current().screenBounds.width,
+                screenWidth: screen.width,
                 safeLeading: geo.safeAreaInsets.leading,
                 safeTrailing: geo.safeAreaInsets.trailing)
+            let span = WatchVerticalSpan(
+                reportedHeight: geo.size.height,
+                screenHeight: screen.height,
+                safeTop: geo.safeAreaInsets.top,
+                safeBottom: geo.safeAreaInsets.bottom)
             // At the default size the stack fits the page, so it is not in a
             // scroll view. Larger text is taller than the page and scrolls.
             ViewThatFits(in: .vertical) {
-                fitted(column)
+                fitted(column, span: span)
                 ScrollView {
-                    fitted(column)
+                    fitted(column, span: span)
                 }
                 .contentMargins(.vertical, 0, for: .scrollContent)
                 .scrollBounceBehavior(.basedOnSize)
@@ -38,16 +44,18 @@ struct NowPage: View {
         .navigationTitle("Now")
     }
 
-    private func fitted(_ column: WatchNowColumn) -> some View {
-        page
+    private func fitted(_ column: WatchNowColumn, span: WatchVerticalSpan) -> some View {
+        page(span)
             .frame(width: column.content, alignment: .leading)
             .padding(.leading, column.leading)
             .padding(.trailing, column.trailing)
             .frame(width: column.outer, alignment: .topLeading)
     }
 
-    private var page: some View {
-        VStack(alignment: .leading, spacing: roomy ? 2 : 1) {
+    private func page(_ span: WatchVerticalSpan) -> some View {
+        // The rows keep their type size. Spare height becomes the gap between
+        // them, so the page fills the glass instead of sitting in a short block.
+        SpreadDown(minSpacing: roomy ? 2 : 1, top: span.top, bottom: span.bottom) {
             if let name = store.location?.shortName, !name.isEmpty {
                 Text(name)
                     .id(name)
@@ -231,5 +239,56 @@ struct NowPage: View {
         case .muggyLow: return .mint
         case .neutral: return .secondary
         }
+    }
+}
+
+/// A vertical stack that grows to the height it is offered. The extra space
+/// is inserted between the rows. The type size does not change.
+private struct SpreadDown: Layout {
+    var minSpacing: CGFloat
+    var top: CGFloat
+    var bottom: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 0
+        let needed = blockHeight(subviews, width: width) + top + bottom
+        let height: CGFloat
+        if let offered = proposal.height, offered.isFinite, needed <= offered {
+            height = offered
+        } else {
+            height = needed
+        }
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let width = bounds.width
+        let heights = subviews.map { measured($0, width: width) }
+        let gaps = max(subviews.count - 1, 0)
+        let block = heights.reduce(0, +) + minSpacing * CGFloat(gaps)
+        let inner = max(0, bounds.height - top - bottom)
+        let spacing = WatchNowColumn.spreadGap(
+            contentHeight: block,
+            containerHeight: inner,
+            gaps: gaps,
+            minimum: minSpacing)
+        var y = bounds.minY + top
+        for index in subviews.indices {
+            subviews[index].place(
+                at: CGPoint(x: bounds.minX, y: y),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: width, height: heights[index]))
+            y += heights[index] + spacing
+        }
+    }
+
+    private func blockHeight(_ subviews: Subviews, width: CGFloat) -> CGFloat {
+        let gaps = max(subviews.count - 1, 0)
+        let raw = subviews.reduce(CGFloat(0)) { $0 + measured($1, width: width) }
+        return raw + minSpacing * CGFloat(gaps)
+    }
+
+    private func measured(_ subview: LayoutSubview, width: CGFloat) -> CGFloat {
+        subview.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
     }
 }

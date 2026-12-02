@@ -49,4 +49,71 @@ public struct WatchNowColumn: Equatable, Sendable {
     public static func indicatorInset(screenWidth: CGFloat) -> CGFloat {
         screenWidth >= 200 ? 14 : 12
     }
+
+    /// Space between rows when a stack is shorter than the glass. The extra
+    /// height is shared across the gaps, so the first row stays at the top and
+    /// the last row sits at the bottom. A stack that is already too tall keeps
+    /// `minimum` and scrolls instead of overflowing.
+    public static func spreadGap(
+        contentHeight: CGFloat,
+        containerHeight: CGFloat,
+        gaps: Int,
+        minimum: CGFloat
+    ) -> CGFloat {
+        guard gaps > 0 else { return 0 }
+        let extra = containerHeight - contentHeight
+        guard extra > 0 else { return minimum }
+        return minimum + extra / CGFloat(gaps)
+    }
+}
+
+/// Where the Now page's rows sit vertically. A reader that covers the whole
+/// glass includes the clock and the bottom curve, so the rows use the band
+/// between those. A reader that is already inside that band fills the height
+/// it was given.
+public struct WatchVerticalSpan: Equatable, Sendable {
+    public var top: CGFloat
+    public var bottom: CGFloat
+    public var content: CGFloat
+
+    public init(reportedHeight: CGFloat, screenHeight: CGFloat, safeTop: CGFloat, safeBottom: CGFloat) {
+        let screen = max(screenHeight, 1)
+        let reported = max(reportedHeight, 1)
+        let coversGlass = reported + 2 >= screen
+        if coversGlass {
+            top = safeTop >= 8 ? safeTop : Self.fallbackTop(screenHeight: screen)
+            bottom = safeBottom >= 8 ? safeBottom : Self.fallbackBottom(screenHeight: screen)
+        } else {
+            top = 0
+            bottom = 0
+        }
+        let limit = min(reported, screen)
+        let used = top + bottom
+        if used > limit - 80 {
+            let spare = max(0, limit - 80)
+            let scale = used > 0 ? spare / used : 0
+            top *= scale
+            bottom *= scale
+        }
+        content = max(1, limit - top - bottom)
+    }
+
+    /// Just under the clock when the system did not report a top inset.
+    public static func fallbackTop(screenHeight: CGFloat) -> CGFloat {
+        switch screenHeight {
+        case ..<200: return 28 // 40mm
+        case ..<230: return 32 // 41mm, 42mm, 44mm
+        default: return 34
+        }
+    }
+
+    /// Clears the bottom curve without leaving a band under the stats.
+    /// A 40mm watch's bottom inset is 28pt; shorter than that clips the stats.
+    public static func fallbackBottom(screenHeight: CGFloat) -> CGFloat {
+        switch screenHeight {
+        case ..<200: return 28 // 40mm
+        case ..<230: return 22
+        default: return 24
+        }
+    }
 }

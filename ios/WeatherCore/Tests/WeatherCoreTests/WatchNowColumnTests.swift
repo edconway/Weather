@@ -34,6 +34,44 @@ final class WatchNowColumnTests: XCTestCase {
         XCTAssertLessThan(column.content, 187)
     }
 
+    func testSpareHeightIsSpreadBetweenRows() {
+        // A 42mm glass has room under a block that already fits a 40mm page.
+        let gap = WatchNowColumn.spreadGap(contentHeight: 122, containerHeight: 170, gaps: 4, minimum: 1)
+        XCTAssertEqual(gap, 13, accuracy: 0.01)
+        let used = 122 + gap * 4
+        XCTAssertEqual(used, 170, accuracy: 0.01)
+    }
+
+    func testFullGlassKeepsTheClockAndTheBottomCurveClear() {
+        let span = WatchVerticalSpan(
+            reportedHeight: 223, screenHeight: 223, safeTop: 0, safeBottom: 0)
+        XCTAssertEqual(span.top, 32, accuracy: 0.01)
+        XCTAssertEqual(span.bottom, 22, accuracy: 0.01)
+        XCTAssertEqual(span.content, 169, accuracy: 0.01)
+        XCTAssertLessThan(span.top + span.content + span.bottom, 223.5)
+    }
+
+    func testReportedSafeAreaIsUsedOnTheFullGlass() {
+        let span = WatchVerticalSpan(
+            reportedHeight: 223, screenHeight: 223, safeTop: 34, safeBottom: 28)
+        XCTAssertEqual(span.top, 34, accuracy: 0.01)
+        XCTAssertEqual(span.bottom, 28, accuracy: 0.01)
+        XCTAssertEqual(span.content, 161, accuracy: 0.01)
+    }
+
+    func testAnAlreadyInsetReaderIsFilled() {
+        let span = WatchVerticalSpan(
+            reportedHeight: 155, screenHeight: 223, safeTop: 34, safeBottom: 28)
+        XCTAssertEqual(span.top, 0, accuracy: 0.01)
+        XCTAssertEqual(span.bottom, 0, accuracy: 0.01)
+        XCTAssertEqual(span.content, 155, accuracy: 0.01)
+    }
+
+    func testAStackTallerThanTheGlassKeepsTheMinimumGap() {
+        let gap = WatchNowColumn.spreadGap(contentHeight: 180, containerHeight: 141, gaps: 4, minimum: 1)
+        XCTAssertEqual(gap, 1, accuracy: 0.01)
+    }
+
     func testSafeAreaThatAlreadyHoldsTheDotsIsNotInsetTwice() {
         let column = WatchNowColumn(
             reportedWidth: 166, screenWidth: 187, safeLeading: 1, safeTrailing: 20)
