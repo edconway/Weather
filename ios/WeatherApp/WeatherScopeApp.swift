@@ -42,7 +42,8 @@ struct WeatherScopeApp: App {
                 imperial: store.imperial,
                 tempBand: store.tempBand,
                 climatology: store.climatology,
-                hourlyNormals: store.hourlyNormals)
+                hourlyNormals: store.hourlyNormals,
+                rainNow: store.appleWeather?.rainForWatch(at: Date()))
             session.send(payload)
             // Also persist it locally: this phone's *own* widget extension reads
             // normals from the App Group cache, and without this the iOS

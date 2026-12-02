@@ -44,6 +44,23 @@ struct WatchRootView: View {
     let store: WatchStore
 
     var body: some View {
+        // The launch argument shows the rain page even before a forecast
+        // loads, so a simulator can open the raining case on its own.
+        if WatchRainPreview.isEnabled, store.phase != .loaded {
+            TabView {
+                RainNowPage(
+                    rain: WatchRainPreview.sample(now: Date()),
+                    formatter: store.formatter,
+                    timeZone: .current)
+            }
+            .tabViewStyle(.verticalPage)
+        } else {
+            loadedBody
+        }
+    }
+
+    @ViewBuilder
+    private var loadedBody: some View {
         switch store.phase {
         case .loading:
             ProgressView()
@@ -62,6 +79,12 @@ struct WatchRootView: View {
             .padding()
         case .loaded:
             TabView {
+                if let rain = store.currentRain {
+                    RainNowPage(
+                        rain: rain,
+                        formatter: store.formatter,
+                        timeZone: store.locationTimeZone)
+                }
                 NowPage(store: store)
                 HourlyPage(store: store)
                 DailyPage(store: store)

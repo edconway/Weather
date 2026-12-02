@@ -141,4 +141,92 @@ final class AppleWeatherTests: XCTestCase {
         XCTAssertEqual(decodedFailure.failure, .notAuthorised)
         XCTAssertTrue(decodedFailure.displayMinutes.isEmpty)
     }
+
+    func testWatchRainMatchesTheRainThePhoneShows() {
+        let shower = (0..<20).map { point($0, intensity: $0 < 8 ? 1.2 : 0) }
+        XCTAssertTrue(AppleWeatherStatus.showsFallingRain(minutes: shower))
+        // The phone keeps drawing this card after the wet minutes and after
+        // the cache deadline. The watch must not drop it on either.
+        XCTAssertNotNil(snapshot(minutes: shower).rainForWatch(at: date(9, 2)))
+        XCTAssertNotNil(snapshot(minutes: shower).rainForWatch(at: date(9, 12)))
+
+        let later = (0..<20).map { point($0, intensity: $0 >= 10 ? 2 : 0) }
+        XCTAssertTrue(AppleWeatherStatus.showsFallingRain(minutes: later))
+        XCTAssertNotNil(snapshot(minutes: later).rainForWatch(at: date(9, 0)))
+        XCTAssertNotNil(snapshot(minutes: later).rainForWatch(at: date(9, 14)))
+
+        let dry = (0..<20).map { point($0, intensity: 0) }
+        XCTAssertFalse(AppleWeatherStatus.showsFallingRain(minutes: dry))
+        XCTAssertNil(snapshot(minutes: dry).rainForWatch(at: date(9, 0)))
+        XCTAssertNil(snapshot(minutes: [], availability: .available).rainForWatch(at: date(9, 0)))
+    }
+
+    func testRainForWatchCarriesTheAppleMark() throws {
+        let light = URL(string: "https://weatherkit.apple.com/assets/light")!
+        let dark = URL(string: "https://weatherkit.apple.com/assets/dark")!
+        let snap = AppleWeatherSnapshot(
+            minutes: [point(0, intensity: 1)],
+            alerts: [],
+            minuteAvailability: .available,
+            failure: nil,
+            attribution: AppleWeatherAttribution(
+                serviceName: "Apple Weather",
+                legalPageURL: nil,
+                legalAttributionText: nil,
+                markLightURL: light,
+                markDarkURL: dark),
+            fetchedAt: date(9, 0),
+            expiresAt: date(9, 10))
+        let rain = try XCTUnwrap(snap.rainForWatch(at: date(9, 0)))
+        XCTAssertEqual(rain.markLightURL, light)
+        XCTAssertEqual(rain.markDarkURL, dark)
+        XCTAssertEqual(rain.serviceName, "Apple Weather")
+    }
+
+    func testRainPageIsAbsentUnlessItIsRainingHere() throws {
+        let here = WeatherLocation(latitude: 51.5, longitude: -0.12, name: "London", source: .custom)
+        let rain = try XCTUnwrap(snapshot(minutes: [point(0, intensity: 1)]).rainForWatch(at: date(9, 0)))
+        let payload = WatchSyncPayload(
+            latitude: here.latitude, longitude: here.longitude, name: here.name,
+            imperial: false, dailyAvg: [], monthlyNormals: [], wbAvgByHour: [],
+            generatedAt: date(9, 0), rainNow: rain)
+        XCTAssertEqual(
+            WatchRainGate.page(payload: payload, location: here, now: date(9, 0))?.minutes.count,
+            1)
+        let elsewhere = WeatherLocation(latitude: 40.7, longitude: -74, name: "New York", source: .custom)
+        XCTAssertNil(WatchRainGate.page(payload: payload, location: elsewhere, now: date(9, 0)))
+        let dry = WatchSyncPayload(
+            latitude: here.latitude, longitude: here.longitude, name: here.name,
+            imperial: false, dailyAvg: [], monthlyNormals: [], wbAvgByHour: [],
+            generatedAt: date(9, 0))
+        XCTAssertNil(WatchRainGate.page(payload: dry, location: here, now: date(9, 0)))
+        XCTAssertTrue(dry.isEmpty)
+        XCTAssertFalse(payload.isEmpty)
+
+        let later = try XCTUnwrap(
+            snapshot(minutes: (0..<20).map { point($0, intensity: $0 >= 10 ? 2 : 0) })
+                .rainForWatch(at: date(9, 11)))
+        let stillRaining = WatchSyncPayload(
+            latitude: here.latitude, longitude: here.longitude, name: here.name,
+            imperial: false, dailyAvg: [], monthlyNormals: [], wbAvgByHour: [],
+            generatedAt: date(9, 0), rainNow: later)
+        XCTAssertEqual(
+            WatchRainGate.page(payload: stillRaining, location: here, now: date(9, 11))?.minutes.count,
+            20)
+    }
+
+    func testOlderWatchPayloadWithoutRainDecodes() throws {
+        let payload = WatchSyncPayload(
+            latitude: 51.5, longitude: -0.12, name: "London",
+            imperial: false, dailyAvg: [], monthlyNormals: [], wbAvgByHour: [],
+            generatedAt: date(9, 0), rainNow: nil)
+        let encoded = try JSONEncoder().encode(payload)
+        let object = try JSONSerialization.jsonObject(with: encoded) as! [String: Any]
+        var stripped = object
+        stripped.removeValue(forKey: "rainNow")
+        let data = try JSONSerialization.data(withJSONObject: stripped)
+        let decoded = try JSONDecoder().decode(WatchSyncPayload.self, from: data)
+        XCTAssertNil(decoded.rainNow)
+        XCTAssertEqual(decoded.name, "London")
+    }
 }

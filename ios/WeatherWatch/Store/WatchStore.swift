@@ -72,6 +72,16 @@ final class WatchStore {
 
     var hasContext: Bool { applicablePayload?.tempBand != nil }
 
+    /// WeatherKit rain page. Nil unless the phone is showing falling rain
+    /// for this place, the same minutes the iPhone draws. The simulator
+    /// launch argument `-WatchRainPreview` substitutes a sample series.
+    var currentRain: WatchRainNow? {
+        if WatchRainPreview.isEnabled {
+            return WatchRainPreview.sample(now: now())
+        }
+        return WatchRainGate.page(payload: syncedPayload, location: location, now: now())
+    }
+
     /// Today's range for the watch gauge. Temperatures already on the watch:
     /// the forecast's low, high, and current reading, plus the phone-synced
     /// normal when it is for this place. The watch does not call WeatherKit.
