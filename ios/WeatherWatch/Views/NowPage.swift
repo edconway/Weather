@@ -1,4 +1,5 @@
 import SwiftUI
+import WatchKit
 import WeatherCore
 
 /// §9.1 — location, condition, big temperature, hi/lo, feels-like, a glyph row,
@@ -12,15 +13,21 @@ struct NowPage: View {
     private var roomy: Bool { dynamicTypeSize > .large }
 
     var body: some View {
-        // The page width is the watch's width. A vertical ScrollView otherwise
-        // grows to the ideal width of its text, which is wider than the screen.
+        // The tab offers the full glass. That width includes the rounded
+        // corners and the page-indicator column, so laying the stack out at
+        // it stretches the page past the real content area.
         GeometryReader { geo in
+            let column = WatchNowColumn(
+                reportedWidth: geo.size.width,
+                screenWidth: WKInterfaceDevice.current().screenBounds.width,
+                safeLeading: geo.safeAreaInsets.leading,
+                safeTrailing: geo.safeAreaInsets.trailing)
             // At the default size the stack fits the page, so it is not in a
             // scroll view. Larger text is taller than the page and scrolls.
             ViewThatFits(in: .vertical) {
-                fitted(width: geo.size.width)
+                fitted(column)
                 ScrollView {
-                    fitted(width: geo.size.width)
+                    fitted(column)
                 }
                 .contentMargins(.vertical, 0, for: .scrollContent)
                 .scrollBounceBehavior(.basedOnSize)
@@ -31,10 +38,12 @@ struct NowPage: View {
         .navigationTitle("Now")
     }
 
-    private func fitted(width: CGFloat) -> some View {
+    private func fitted(_ column: WatchNowColumn) -> some View {
         page
-            .scenePadding(.horizontal)
-            .frame(width: width, alignment: .leading)
+            .frame(width: column.content, alignment: .leading)
+            .padding(.leading, column.leading)
+            .padding(.trailing, column.trailing)
+            .frame(width: column.outer, alignment: .topLeading)
     }
 
     private var page: some View {
@@ -45,7 +54,8 @@ struct NowPage: View {
                     .font(roomy ? .caption2 : .system(size: 11))
                     .foregroundStyle(.secondary)
                     .lineLimit(roomy ? 2 : 1)
-                    .minimumScaleFactor(roomy ? 1 : 0.7)
+                    .minimumScaleFactor(roomy ? 1 : 0.5)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             if let conditions = store.conditions {
@@ -69,11 +79,13 @@ struct NowPage: View {
                         .foregroundStyle(tint)
                         .accessibilityHidden(true)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
 
                 Text(detailLine(conditions))
                     .font(roomy ? .caption2 : .system(size: 11))
                     .lineLimit(roomy ? 4 : 1)
-                    .minimumScaleFactor(roomy ? 1 : 0.65)
+                    .minimumScaleFactor(roomy ? 1 : 0.5)
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
                 if let gauge = store.todayGauge {
                     TemperatureRangeGauge(
