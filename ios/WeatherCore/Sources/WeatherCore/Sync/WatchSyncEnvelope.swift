@@ -107,20 +107,18 @@ extension WatchSyncPayload {
 }
 
 public enum WatchRainGate {
-    /// The rain page, or nil when WeatherKit is not saying it is raining at
-    /// `now` for this place. A missing or expired series stays nil so the
-    /// watch does not show an empty page.
+    /// The rain page when the phone is showing WeatherKit rain for this place.
+    /// Nil when that series has no falling rain, so the watch does not show
+    /// an empty page. The clock and the cache deadline are not checked again.
     public static func page(
         payload: WatchSyncPayload?,
         location: WeatherLocation?,
-        now: Date
+        now _: Date
     ) -> WatchRainNow? {
         guard let payload, let location,
               WatchSyncEnvelope.isApplicable(payload, to: location),
               let rain = payload.rainNow,
-              rain.expiresAt > now,
-              !rain.minutes.isEmpty,
-              AppleWeatherStatus.isRainingNow(minutes: rain.minutes, at: now)
+              AppleWeatherStatus.showsFallingRain(minutes: rain.minutes)
         else { return nil }
         return rain
     }

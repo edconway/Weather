@@ -72,9 +72,9 @@ final class WatchStore {
 
     var hasContext: Bool { applicablePayload?.tempBand != nil }
 
-    /// WeatherKit rain page. Nil unless the phone's latest series says rain
-    /// is falling now at this place. The simulator launch argument
-    /// `-WatchRainPreview` substitutes a sample series.
+    /// WeatherKit rain page. Nil unless the phone is showing falling rain
+    /// for this place, the same minutes the iPhone draws. The simulator
+    /// launch argument `-WatchRainPreview` substitutes a sample series.
     var currentRain: WatchRainNow? {
         if WatchRainPreview.isEnabled {
             return WatchRainPreview.sample(now: now())

@@ -257,7 +257,7 @@ public struct WatchSyncPayload: Codable, Sendable, Equatable {
     /// payloads (wet-bulb-only) still load.
     public let tempAvgByHour: [Double?]
     public let generatedAt: Date
-    /// WeatherKit rain for this place, only while it is raining now.
+    /// WeatherKit rain for this place, while the phone is showing it.
     /// Missing on older payloads, which simply have no rain page.
     public let rainNow: WatchRainNow?
 

@@ -103,13 +103,12 @@ public struct AppleWeatherSnapshot: Codable, Sendable, Equatable {
         return minutes
     }
 
-    /// The slice the phone sends the watch. Nil unless WeatherKit says rain
-    /// is falling now and the minute series has not expired.
-    public func rainForWatch(at now: Date) -> WatchRainNow? {
+    /// The slice the phone sends the watch. Nil unless the iPhone is showing
+    /// WeatherKit rain: the same minutes on screen, with precipitation falling.
+    /// The cache deadline and the clock are not a second, narrower test.
+    public func rainForWatch(at _: Date) -> WatchRainNow? {
         let shown = displayMinutes
-        guard expiresAt > now, AppleWeatherStatus.isRainingNow(minutes: shown, at: now) else {
-            return nil
-        }
+        guard AppleWeatherStatus.showsFallingRain(minutes: shown) else { return nil }
         return WatchRainNow(
             minutes: shown,
             alerts: alerts,
@@ -121,7 +120,8 @@ public struct AppleWeatherSnapshot: Codable, Sendable, Equatable {
 }
 
 /// WeatherKit minute rain the phone has already fetched, small enough to sync.
-/// Absent when it is not raining now, so the watch never shows an empty page.
+/// Absent when the phone is not showing falling rain, so the watch never
+/// shows an empty page.
 public struct WatchRainNow: Codable, Sendable, Equatable {
     public var minutes: [AppleMinutePoint]
     public var alerts: [AppleWeatherAlert]
@@ -260,18 +260,12 @@ public enum AppleWeatherStatus {
             badge: isStale ? "Offline" : "Live")
     }
 
-    /// True when the minute covering `now` has precipitation falling.
-    /// Rain later in the hour does not count, and a dry minute now hides the
-    /// watch page even if the hour opened wet.
-    public static func isRainingNow(minutes: [AppleMinutePoint], at now: Date) -> Bool {
-        guard !minutes.isEmpty else { return false }
-        let cutoff = now.addingTimeInterval(5)
-        if let covering = minutes.last(where: { $0.date <= cutoff }) {
-            return covering.intensityMillimetresPerHour > 0
-        }
-        guard let first = minutes.first else { return false }
-        return first.intensityMillimetresPerHour > 0
-            && first.date.timeIntervalSince(now) < 60
+    /// The rain the iPhone next-hour card emphasizes and the person can see.
+    /// Any falling minute counts, including rain later in the hour. A dry
+    /// series does not. This does not also require the clock to sit on a wet
+    /// minute, which is a narrower test than the phone.
+    public static func showsFallingRain(minutes: [AppleMinutePoint]) -> Bool {
+        minutes.contains { $0.intensityMillimetresPerHour > 0 }
     }
 
     public static func summary(

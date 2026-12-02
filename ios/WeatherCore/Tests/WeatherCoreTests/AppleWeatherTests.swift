@@ -142,17 +142,23 @@ final class AppleWeatherTests: XCTestCase {
         XCTAssertTrue(decodedFailure.displayMinutes.isEmpty)
     }
 
-    func testIsRainingNowFollowsTheMinuteCoveringNow() {
+    func testWatchRainMatchesTheRainThePhoneShows() {
         let shower = (0..<20).map { point($0, intensity: $0 < 8 ? 1.2 : 0) }
-        XCTAssertTrue(AppleWeatherStatus.isRainingNow(minutes: shower, at: date(9, 3)))
-        XCTAssertFalse(AppleWeatherStatus.isRainingNow(minutes: shower, at: date(9, 12)))
+        XCTAssertTrue(AppleWeatherStatus.showsFallingRain(minutes: shower))
+        // The phone keeps drawing this card after the wet minutes and after
+        // the cache deadline. The watch must not drop it on either.
+        XCTAssertNotNil(snapshot(minutes: shower).rainForWatch(at: date(9, 2)))
+        XCTAssertNotNil(snapshot(minutes: shower).rainForWatch(at: date(9, 12)))
 
         let later = (0..<20).map { point($0, intensity: $0 >= 10 ? 2 : 0) }
-        XCTAssertFalse(AppleWeatherStatus.isRainingNow(minutes: later, at: date(9, 0)))
-        XCTAssertTrue(AppleWeatherStatus.isRainingNow(minutes: later, at: date(9, 14)))
-        XCTAssertNil(snapshot(minutes: later).rainForWatch(at: date(9, 0)))
-        XCTAssertNotNil(snapshot(minutes: shower).rainForWatch(at: date(9, 2)))
-        XCTAssertNil(snapshot(minutes: shower).rainForWatch(at: date(9, 11)))
+        XCTAssertTrue(AppleWeatherStatus.showsFallingRain(minutes: later))
+        XCTAssertNotNil(snapshot(minutes: later).rainForWatch(at: date(9, 0)))
+        XCTAssertNotNil(snapshot(minutes: later).rainForWatch(at: date(9, 14)))
+
+        let dry = (0..<20).map { point($0, intensity: 0) }
+        XCTAssertFalse(AppleWeatherStatus.showsFallingRain(minutes: dry))
+        XCTAssertNil(snapshot(minutes: dry).rainForWatch(at: date(9, 0)))
+        XCTAssertNil(snapshot(minutes: [], availability: .available).rainForWatch(at: date(9, 0)))
     }
 
     func testRainPageIsAbsentUnlessItIsRainingHere() throws {
@@ -174,6 +180,17 @@ final class AppleWeatherTests: XCTestCase {
         XCTAssertNil(WatchRainGate.page(payload: dry, location: here, now: date(9, 0)))
         XCTAssertTrue(dry.isEmpty)
         XCTAssertFalse(payload.isEmpty)
+
+        let later = try XCTUnwrap(
+            snapshot(minutes: (0..<20).map { point($0, intensity: $0 >= 10 ? 2 : 0) })
+                .rainForWatch(at: date(9, 11)))
+        let stillRaining = WatchSyncPayload(
+            latitude: here.latitude, longitude: here.longitude, name: here.name,
+            imperial: false, dailyAvg: [], monthlyNormals: [], wbAvgByHour: [],
+            generatedAt: date(9, 0), rainNow: later)
+        XCTAssertEqual(
+            WatchRainGate.page(payload: stillRaining, location: here, now: date(9, 11))?.minutes.count,
+            20)
     }
 
     func testOlderWatchPayloadWithoutRainDecodes() throws {

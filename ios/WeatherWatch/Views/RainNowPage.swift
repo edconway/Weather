@@ -2,8 +2,8 @@ import Charts
 import SwiftUI
 import WeatherCore
 
-/// First watch page while WeatherKit says rain is falling now.
-/// Absent otherwise — the caller does not insert it for a dry or later hour.
+/// First watch page while the iPhone is showing WeatherKit rain.
+/// Absent when that series has no falling rain.
 struct RainNowPage: View {
     let rain: WatchRainNow
     let formatter: UnitFormatter
@@ -42,9 +42,10 @@ struct RainNowPage: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: roomy ? 6 : 2) {
-            Text("Rain now")
+            Text(summary.headline)
                 .font(roomy ? .headline : .body.weight(.semibold))
                 .foregroundStyle(WatchPalette.rain)
+                .fixedSize(horizontal: false, vertical: true)
             Text(summary.detail)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
@@ -152,7 +153,7 @@ struct RainNowPage: View {
     }
 
     private var accessibilitySentence: String {
-        var sentence = "Rain now. \(summary.detail). \(rain.serviceName)."
+        var sentence = "\(summary.headline). \(summary.detail). \(rain.serviceName)."
         for alert in rain.alerts {
             sentence += " \(alert.summary)."
         }
