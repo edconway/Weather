@@ -40,6 +40,7 @@ struct NowPage: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .ignoresSafeArea(edges: .vertical)
         .containerBackground(.blue.gradient.opacity(0.25), for: .navigation)
         .navigationTitle("Now")
     }

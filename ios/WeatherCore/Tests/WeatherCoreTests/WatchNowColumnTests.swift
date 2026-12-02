@@ -42,26 +42,28 @@ final class WatchNowColumnTests: XCTestCase {
         XCTAssertEqual(used, 170, accuracy: 0.01)
     }
 
-    func testFullGlassKeepsTheClockAndTheBottomCurveClear() {
+    func testLondonSitsJustUnderTheClockOn42mm() {
+        // A 50/32 safe area is the letterbox. London still starts just under the time.
         let span = WatchVerticalSpan(
+            reportedHeight: 223, screenHeight: 223, safeTop: 50, safeBottom: 32)
+        XCTAssertEqual(span.top, 30, accuracy: 0.01)
+        XCTAssertEqual(span.bottom, 12, accuracy: 0.01)
+        XCTAssertEqual(span.top + span.content + span.bottom, 223, accuracy: 0.01)
+    }
+
+    func testFortySixKeepsTheSunInsideTheCurve() {
+        let small = WatchVerticalSpan(
             reportedHeight: 223, screenHeight: 223, safeTop: 0, safeBottom: 0)
-        XCTAssertEqual(span.top, 32, accuracy: 0.01)
-        XCTAssertEqual(span.bottom, 22, accuracy: 0.01)
-        XCTAssertEqual(span.content, 169, accuracy: 0.01)
-        XCTAssertLessThan(span.top + span.content + span.bottom, 223.5)
+        let large = WatchVerticalSpan(
+            reportedHeight: 248, screenHeight: 248, safeTop: 0, safeBottom: 0)
+        // 8px at 2x is 4pt. The taller glass keeps at least that much extra.
+        XCTAssertGreaterThanOrEqual(large.bottom, small.bottom + 4)
+        XCTAssertEqual(large.top + large.content + large.bottom, 248, accuracy: 0.01)
     }
 
-    func testReportedSafeAreaIsUsedOnTheFullGlass() {
+    func testAnAlreadyInsetReaderDoesNotAddTheClockAgain() {
         let span = WatchVerticalSpan(
-            reportedHeight: 223, screenHeight: 223, safeTop: 34, safeBottom: 28)
-        XCTAssertEqual(span.top, 34, accuracy: 0.01)
-        XCTAssertEqual(span.bottom, 28, accuracy: 0.01)
-        XCTAssertEqual(span.content, 161, accuracy: 0.01)
-    }
-
-    func testAnAlreadyInsetReaderIsFilled() {
-        let span = WatchVerticalSpan(
-            reportedHeight: 155, screenHeight: 223, safeTop: 34, safeBottom: 28)
+            reportedHeight: 155, screenHeight: 223, safeTop: 34, safeBottom: 20)
         XCTAssertEqual(span.top, 0, accuracy: 0.01)
         XCTAssertEqual(span.bottom, 0, accuracy: 0.01)
         XCTAssertEqual(span.content, 155, accuracy: 0.01)

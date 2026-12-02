@@ -67,10 +67,12 @@ public struct WatchNowColumn: Equatable, Sendable {
     }
 }
 
-/// Where the Now page's rows sit vertically. A reader that covers the whole
-/// glass includes the clock and the bottom curve, so the rows use the band
-/// between those. A reader that is already inside that band fills the height
-/// it was given.
+/// Where the Now page's rows sit vertically, measured from the glass.
+/// London starts just under the time. The stats sit at the bottom of the
+/// area the rounded corner still contains, and the spare height is the gap
+/// between the rows. A large safe area is not used: on a watchOS 10 build
+/// that area is the letterbox, which left 22pt under the clock and 32pt
+/// under the stats.
 public struct WatchVerticalSpan: Equatable, Sendable {
     public var top: CGFloat
     public var bottom: CGFloat
@@ -79,13 +81,17 @@ public struct WatchVerticalSpan: Equatable, Sendable {
     public init(reportedHeight: CGFloat, screenHeight: CGFloat, safeTop: CGFloat, safeBottom: CGFloat) {
         let screen = max(screenHeight, 1)
         let reported = max(reportedHeight, 1)
+        let clock = Self.underTheClock(screenHeight: screen)
+        let curve = Self.aboveTheCurve(screenHeight: screen)
         let coversGlass = reported + 2 >= screen
         if coversGlass {
-            top = safeTop >= 8 ? safeTop : Self.fallbackTop(screenHeight: screen)
-            bottom = safeBottom >= 8 ? safeBottom : Self.fallbackBottom(screenHeight: screen)
+            top = clock
+            bottom = curve
         } else {
-            top = 0
-            bottom = 0
+            // The reader already starts below the glass. Only add the part of
+            // the clock and curve clearance it has not already applied.
+            top = max(0, clock - max(safeTop, 0))
+            bottom = max(0, curve - max(safeBottom, 0))
         }
         let limit = min(reported, screen)
         let used = top + bottom
@@ -98,22 +104,18 @@ public struct WatchVerticalSpan: Equatable, Sendable {
         content = max(1, limit - top - bottom)
     }
 
-    /// Just under the clock when the system did not report a top inset.
-    public static func fallbackTop(screenHeight: CGFloat) -> CGFloat {
-        switch screenHeight {
-        case ..<200: return 28 // 40mm
-        case ..<230: return 32 // 41mm, 42mm, 44mm
-        default: return 34
-        }
+    /// Top of London. The time ends just above this.
+    public static func underTheClock(screenHeight: CGFloat) -> CGFloat {
+        screenHeight < 240 ? 30 : 32
     }
 
-    /// Clears the bottom curve without leaving a band under the stats.
-    /// A 40mm watch's bottom inset is 28pt; shorter than that clips the stats.
-    public static func fallbackBottom(screenHeight: CGFloat) -> CGFloat {
+    /// Bottom of the stats row. The 46mm sun was crossing the corner by 8px,
+    /// so the taller glasses keep an extra 4pt inside the curve.
+    public static func aboveTheCurve(screenHeight: CGFloat) -> CGFloat {
         switch screenHeight {
-        case ..<200: return 28 // 40mm
-        case ..<230: return 22
-        default: return 24
+        case ..<210: return 14 // 40mm
+        case ..<240: return 12 // 41mm, 42mm, 44mm
+        default: return 16 // 45mm, 46mm, 49mm
         }
     }
 }
