@@ -4,6 +4,7 @@ import WidgetKit
 
 @main
 struct WeatherWatchApp: App {
+    @Environment(\.scenePhase) private var scenePhase
     @State private var store = WatchStore()
     @State private var session: WatchSessionManager?
 
@@ -17,6 +18,12 @@ struct WeatherWatchApp: App {
                     await store.boot()
                     WatchBackgroundRefresh.schedule()
                 }
+        }
+        .onChange(of: scenePhase) { previous, phase in
+            // Boot already refreshes a cold open. Raising the watch again
+            // does not re-run that task, so the suspended screen would stay.
+            guard phase == .active, previous == .background else { return }
+            Task { await store.refresh() }
         }
         // §7.4 — refresh the forecast, reload complications, then queue the next.
         // PLAN DEVIATION §7.4: the watchOS `.appRefresh` task carries the
@@ -44,6 +51,23 @@ struct WatchRootView: View {
     let store: WatchStore
 
     var body: some View {
+        // The launch argument shows the rain page even before a forecast
+        // loads, so a simulator can open the raining case on its own.
+        if WatchRainPreview.isEnabled, store.phase != .loaded {
+            TabView {
+                RainNowPage(
+                    rain: WatchRainPreview.sample(now: Date()),
+                    formatter: store.formatter,
+                    timeZone: .current)
+            }
+            .tabViewStyle(.verticalPage)
+        } else {
+            loadedBody
+        }
+    }
+
+    @ViewBuilder
+    private var loadedBody: some View {
         switch store.phase {
         case .loading:
             ProgressView()
@@ -62,6 +86,12 @@ struct WatchRootView: View {
             .padding()
         case .loaded:
             TabView {
+                if let rain = store.currentRain {
+                    RainNowPage(
+                        rain: rain,
+                        formatter: store.formatter,
+                        timeZone: store.locationTimeZone)
+                }
                 NowPage(store: store)
                 HourlyPage(store: store)
                 DailyPage(store: store)

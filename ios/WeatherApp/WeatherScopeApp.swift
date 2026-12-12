@@ -22,9 +22,14 @@ struct WeatherScopeApp: App {
                     store.pendingPanelJump = AppConfig.panel(from: url)
                 }
         }
-        .onChange(of: scenePhase) { _, phase in
+        .onChange(of: scenePhase) { previous, phase in
             if phase == .background {
                 BackgroundRefresh.schedule()
+            }
+            // A cold open refreshes from `boot`. This covers the return from
+            // the background, which otherwise left the suspended screen as it was.
+            if phase == .active, previous == .background {
+                Task { await store.refreshAfterReturning() }
             }
         }
     }
@@ -42,7 +47,8 @@ struct WeatherScopeApp: App {
                 imperial: store.imperial,
                 tempBand: store.tempBand,
                 climatology: store.climatology,
-                hourlyNormals: store.hourlyNormals)
+                hourlyNormals: store.hourlyNormals,
+                rainNow: store.appleWeather?.rainForWatch(at: Date()))
             session.send(payload)
             // Also persist it locally: this phone's *own* widget extension reads
             // normals from the App Group cache, and without this the iOS

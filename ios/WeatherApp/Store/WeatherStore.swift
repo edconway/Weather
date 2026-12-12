@@ -222,32 +222,69 @@ final class WeatherStore {
             prefs.customLocation = target
         }
 
-        if forecast == nil { phase = .loading }
+        // Paint the last reading before the network. A fresh cache used to be
+        // the whole answer, so a cold open kept the previous temperatures.
+        if let cached = await repository.cachedForecast(for: target) {
+            guard currentKey == target.cacheKey else { return }
+            publishForecast(cached.value, isStale: cached.isStale, savedAt: cached.savedAt)
+        } else {
+            forecast = nil
+            conditions = nil
+            forecastIsStale = false
+            forecastUpdatedAt = nil
+            phase = .loading
+        }
         startAppleWeather(for: target, bypassHoldOff: false)
 
-        do {
-            let fetched = try await repository.forecast(for: target)
-            guard currentKey == target.cacheKey else { return }
-
-            forecast = fetched.value
-            conditions = CurrentConditions(forecast: fetched.value, now: now())
-            forecastIsStale = fetched.isStale
-            forecastUpdatedAt = fetched.savedAt ?? now()
-            phase = .loaded
-            banner = fetched.isStale ? Self.staleBannerText(savedAt: fetched.savedAt) : nil
-            onDataChanged?()
-
+        let refreshed = await refreshForecastFromNetwork(for: target)
+        guard currentKey == target.cacheKey else { return }
+        if refreshed || forecast != nil {
             startBackgroundLoads(for: target)
+        }
+    }
+
+    /// Called when the app comes back from the background. The numbers already
+    /// on screen stay up while this replaces them.
+    func refreshAfterReturning() async {
+        guard let location else { return }
+        // Boot is still resolving a place. A loaded or failed screen can refresh
+        // without clearing the numbers that are already up.
+        if forecast == nil {
+            guard case .failed = phase else { return }
+        }
+        await refreshForecastFromNetwork(for: location)
+    }
+
+    /// Replaces the visible forecast. A failure leaves the last good reading
+    /// where it is; only a miss with nothing saved becomes the full-screen error.
+    @discardableResult
+    private func refreshForecastFromNetwork(for target: WeatherLocation) async -> Bool {
+        do {
+            let response = try await repository.refreshForecast(for: target)
+            guard currentKey == target.cacheKey else { return false }
+            publishForecast(response, isStale: false, savedAt: now())
+            return true
         } catch {
-            guard currentKey == target.cacheKey else { return }
-            // 4. Errors before any data → full-screen; after → banner.
+            guard currentKey == target.cacheKey else { return false }
             if forecast == nil {
                 phase = .failed(error.localizedDescription)
-            } else {
-                phase = .loaded
-                banner = error.localizedDescription
             }
+            return false
         }
+    }
+
+    private func publishForecast(
+        _ response: ForecastResponse, isStale: Bool, savedAt: Date?
+    ) {
+        forecast = response
+        conditions = CurrentConditions(forecast: response, now: now())
+        forecastIsStale = isStale
+        forecastUpdatedAt = savedAt ?? now()
+        phase = .loaded
+        if !isStale {
+            banner = nil
+        }
+        onDataChanged?()
     }
 
     func retry() async {
@@ -314,6 +351,7 @@ final class WeatherStore {
         guard !Task.isCancelled, currentKey == target.cacheKey else { return }
         appleWeather = fetched
         applePointLabel = precise
+        onDataChanged?()
     }
 
     private func loadHourlyNormals(for target: WeatherLocation) async {

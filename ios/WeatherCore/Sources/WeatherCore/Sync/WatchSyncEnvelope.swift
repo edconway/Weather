@@ -82,6 +82,7 @@ extension WatchSyncPayload {
         tempBand: TempBand?,
         climatology: Climatology?,
         hourlyNormals: HourlyNormals?,
+        rainNow: WatchRainNow? = nil,
         generatedAt: Date = Date()
     ) {
         self.init(
@@ -93,12 +94,32 @@ extension WatchSyncPayload {
             monthlyNormals: climatology?.months ?? [],
             wbAvgByHour: hourlyNormals?.wetBulb.avgByHour ?? [],
             tempAvgByHour: hourlyNormals?.temp.avgByHour ?? [],
-            generatedAt: generatedAt)
+            generatedAt: generatedAt,
+            rainNow: rainNow)
     }
 
     /// Nothing useful to send yet.
     public var isEmpty: Bool {
         dailyAvg.isEmpty && monthlyNormals.isEmpty
             && wbAvgByHour.isEmpty && tempAvgByHour.isEmpty
+            && rainNow == nil
+    }
+}
+
+public enum WatchRainGate {
+    /// The rain page when the phone is showing WeatherKit rain for this place.
+    /// Nil when that series has no falling rain, so the watch does not show
+    /// an empty page. The clock and the cache deadline are not checked again.
+    public static func page(
+        payload: WatchSyncPayload?,
+        location: WeatherLocation?,
+        now _: Date
+    ) -> WatchRainNow? {
+        guard let payload, let location,
+              WatchSyncEnvelope.isApplicable(payload, to: location),
+              let rain = payload.rainNow,
+              AppleWeatherStatus.showsFallingRain(minutes: rain.minutes)
+        else { return nil }
+        return rain
     }
 }

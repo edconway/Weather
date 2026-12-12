@@ -72,6 +72,16 @@ final class WatchStore {
 
     var hasContext: Bool { applicablePayload?.tempBand != nil }
 
+    /// WeatherKit rain page. Nil unless the phone is showing falling rain
+    /// for this place, the same minutes the iPhone draws. The simulator
+    /// launch argument `-WatchRainPreview` substitutes a sample series.
+    var currentRain: WatchRainNow? {
+        if WatchRainPreview.isEnabled {
+            return WatchRainPreview.sample(now: now())
+        }
+        return WatchRainGate.page(payload: syncedPayload, location: location, now: now())
+    }
+
     /// Today's range for the watch gauge. Temperatures already on the watch:
     /// the forecast's low, high, and current reading, plus the phone-synced
     /// normal when it is for this place. The watch does not call WeatherKit.
@@ -259,16 +269,17 @@ final class WatchStore {
 
     func refresh() async {
         guard let location else { return }
-        await loadForecast(for: location, force: true)
+        await loadForecast(for: location)
     }
 
-    private func loadForecast(for target: WeatherLocation, force: Bool = false) async {
+    private func loadForecast(for target: WeatherLocation) async {
         currentKey = target.cacheKey
-        if !force,
-           let cached = await cache.readFresh(
+        // The last reading stays up while the request runs. A fresh cache used
+        // to return here, so opening the app showed the previous temperatures
+        // and never asked for new ones.
+        if let cached = await cache.readIgnoringExpiry(
             ForecastResponse.self, kind: .forecast, location: target) {
-            apply(cached, for: target)
-            return
+            apply(cached.value, for: target)
         }
         do {
             let response = try await client.forecast(
@@ -280,7 +291,8 @@ final class WatchStore {
         } catch {
             guard currentKey == target.cacheKey else { return }
             // Any cached copy beats an error on a glanceable device.
-            if let stale = await cache.readIgnoringExpiry(
+            if forecast == nil,
+               let stale = await cache.readIgnoringExpiry(
                 ForecastResponse.self, kind: .forecast, location: target) {
                 apply(stale.value, for: target)
             } else if forecast == nil {

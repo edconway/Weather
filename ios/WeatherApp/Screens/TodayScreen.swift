@@ -383,7 +383,7 @@ struct TodayScreen: View {
     @ViewBuilder
     private func rainLead(forecast: ForecastResponse, conditions: CurrentConditions) -> some View {
         let minutes = store.appleWeather?.displayMinutes ?? []
-        let appleWet = minutes.contains { $0.intensityMillimetresPerHour > 0 }
+        let appleWet = AppleWeatherStatus.showsFallingRain(minutes: minutes)
         let hourly = outlook(forecast: forecast, conditions: conditions)
         if !minutes.isEmpty {
             NextHourCard(
