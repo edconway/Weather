@@ -170,4 +170,37 @@ final class WeatherRepositoryTests: XCTestCase {
         XCTAssertEqual(result, currentNormals)
         XCTAssertEqual(networkCalls.total, 0, "a same-year cache hit must not fetch")
     }
+
+    /// A launch used to stop at a fresh forecast. The saved reading is still
+    /// available to paint, and an explicit refresh still hits the network.
+    func testCachedForecastStaysWhileRefreshFetches() async throws {
+        let clock = TestClock(Fixture.now)
+        let saved = try Fixture.forecast
+        let body = try JSONEncoder().encode(saved)
+        let networkCalls = ConcurrencyProbe()
+        MockURLProtocol.setHandler { _ in
+            networkCalls.enter()
+            networkCalls.leave()
+            return .init(statusCode: 200, body: body, delay: .zero)
+        }
+        let cache = DiskCache(directory: directory, clock: { clock.date })
+        let repository = WeatherRepository(
+            forecastClient: OpenMeteoClient(session: MockURLProtocol.makeSession()),
+            cache: cache,
+            clock: { clock.date })
+        await cache.write(saved, kind: .forecast, location: Fixture.london)
+
+        let painted = await repository.cachedForecast(for: Fixture.london)
+        XCTAssertEqual(painted?.value.latitude, saved.latitude)
+        XCTAssertEqual(painted?.isStale, false)
+        XCTAssertEqual(networkCalls.total, 0, "painting the saved forecast must not fetch")
+
+        let cachedPath = try await repository.forecast(for: Fixture.london)
+        XCTAssertEqual(cachedPath.value.latitude, saved.latitude)
+        XCTAssertEqual(networkCalls.total, 0, "a fresh cache still answers forecast(for:)")
+
+        let refreshed = try await repository.refreshForecast(for: Fixture.london)
+        XCTAssertEqual(refreshed.latitude, saved.latitude)
+        XCTAssertEqual(networkCalls.total, 1, "refreshForecast bypasses a fresh cache")
+    }
 }

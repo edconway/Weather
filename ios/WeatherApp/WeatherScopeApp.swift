@@ -22,9 +22,14 @@ struct WeatherScopeApp: App {
                     store.pendingPanelJump = AppConfig.panel(from: url)
                 }
         }
-        .onChange(of: scenePhase) { _, phase in
+        .onChange(of: scenePhase) { previous, phase in
             if phase == .background {
                 BackgroundRefresh.schedule()
+            }
+            // A cold open refreshes from `boot`. This covers the return from
+            // the background, which otherwise left the suspended screen as it was.
+            if phase == .active, previous == .background {
+                Task { await store.refreshAfterReturning() }
             }
         }
     }

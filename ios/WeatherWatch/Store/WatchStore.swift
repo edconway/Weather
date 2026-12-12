@@ -269,16 +269,17 @@ final class WatchStore {
 
     func refresh() async {
         guard let location else { return }
-        await loadForecast(for: location, force: true)
+        await loadForecast(for: location)
     }
 
-    private func loadForecast(for target: WeatherLocation, force: Bool = false) async {
+    private func loadForecast(for target: WeatherLocation) async {
         currentKey = target.cacheKey
-        if !force,
-           let cached = await cache.readFresh(
+        // The last reading stays up while the request runs. A fresh cache used
+        // to return here, so opening the app showed the previous temperatures
+        // and never asked for new ones.
+        if let cached = await cache.readIgnoringExpiry(
             ForecastResponse.self, kind: .forecast, location: target) {
-            apply(cached, for: target)
-            return
+            apply(cached.value, for: target)
         }
         do {
             let response = try await client.forecast(
@@ -290,7 +291,8 @@ final class WatchStore {
         } catch {
             guard currentKey == target.cacheKey else { return }
             // Any cached copy beats an error on a glanceable device.
-            if let stale = await cache.readIgnoringExpiry(
+            if forecast == nil,
+               let stale = await cache.readIgnoringExpiry(
                 ForecastResponse.self, kind: .forecast, location: target) {
                 apply(stale.value, for: target)
             } else if forecast == nil {

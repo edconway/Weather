@@ -4,6 +4,7 @@ import WidgetKit
 
 @main
 struct WeatherWatchApp: App {
+    @Environment(\.scenePhase) private var scenePhase
     @State private var store = WatchStore()
     @State private var session: WatchSessionManager?
 
@@ -17,6 +18,12 @@ struct WeatherWatchApp: App {
                     await store.boot()
                     WatchBackgroundRefresh.schedule()
                 }
+        }
+        .onChange(of: scenePhase) { previous, phase in
+            // Boot already refreshes a cold open. Raising the watch again
+            // does not re-run that task, so the suspended screen would stay.
+            guard phase == .active, previous == .background else { return }
+            Task { await store.refresh() }
         }
         // §7.4 — refresh the forecast, reload complications, then queue the next.
         // PLAN DEVIATION §7.4: the watchOS `.appRefresh` task carries the
