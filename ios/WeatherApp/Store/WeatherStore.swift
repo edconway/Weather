@@ -249,7 +249,9 @@ final class WeatherStore {
         guard let location else { return }
         // Boot is still resolving a place. A loaded or failed screen can refresh
         // without clearing the numbers that are already up.
-        if forecast == nil, phase != .failed { return }
+        if forecast == nil {
+            guard case .failed = phase else { return }
+        }
         await refreshForecastFromNetwork(for: location)
     }
 
