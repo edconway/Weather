@@ -8,8 +8,17 @@ import Foundation
 /// Returns `nil` rather than throwing — the watch always has a fallback chain.
 final class WatchLocationProvider: NSObject, CLLocationManagerDelegate {
     private let manager = CLLocationManager()
-    private var continuation: CheckedContinuation<CLLocation?, Never>?
+    /// Returning to the app can ask again while the first request is waiting.
+    private var waiters: [CheckedContinuation<CLLocation?, Never>] = []
     private var timeoutTask: Task<Void, Never>?
+
+    static let timeout: Duration = .seconds(10)
+    /// How long an unanswered permission prompt can hold the loading screen.
+    static let permissionTimeout: Duration = .seconds(60)
+
+    private var isAuthorized: Bool {
+        manager.authorizationStatus == .authorizedWhenInUse || manager.authorizationStatus == .authorizedAlways
+    }
 
     override init() {
         super.init()
@@ -21,31 +30,55 @@ final class WatchLocationProvider: NSObject, CLLocationManagerDelegate {
         if manager.authorizationStatus == .notDetermined {
             manager.requestWhenInUseAuthorization()
         }
-        guard manager.authorizationStatus == .authorizedWhenInUse
-                || manager.authorizationStatus == .authorizedAlways else { return nil }
+        // Undecided is not a refusal: the prompt has only just gone up.
+        guard isAuthorized || manager.authorizationStatus == .notDetermined else { return nil }
 
-        if let cached = manager.location,
+        if isAuthorized, let cached = manager.location,
            Date().timeIntervalSince(cached.timestamp) <= 15 * 60 {
             return cached
         }
 
         return await withCheckedContinuation { continuation in
-            self.continuation = continuation
-            manager.requestLocation()
-            timeoutTask = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(10))
-                guard !Task.isCancelled else { return }
-                self?.finish(nil)
+            waiters.append(continuation)
+            guard waiters.count == 1 else { return }
+            if isAuthorized {
+                requestFix()
+            } else {
+                startTimeout(Self.permissionTimeout)
             }
+        }
+    }
+
+    private func requestFix() {
+        manager.requestLocation()
+        startTimeout(Self.timeout)
+    }
+
+    private func startTimeout(_ duration: Duration) {
+        timeoutTask?.cancel()
+        timeoutTask = Task { [weak self] in
+            try? await Task.sleep(for: duration)
+            guard !Task.isCancelled else { return }
+            self?.finish(nil)
         }
     }
 
     private func finish(_ location: CLLocation?) {
         timeoutTask?.cancel()
         timeoutTask = nil
-        guard let continuation else { return }
-        self.continuation = nil
-        continuation.resume(returning: location)
+        let waiting = waiters
+        waiters.removeAll()
+        waiting.forEach { $0.resume(returning: location) }
+    }
+
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        // The answer to the prompt.
+        guard !waiters.isEmpty else { return }
+        switch manager.authorizationStatus {
+        case .authorizedWhenInUse, .authorizedAlways: requestFix()
+        case .denied, .restricted: finish(nil)
+        default: break
+        }
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
