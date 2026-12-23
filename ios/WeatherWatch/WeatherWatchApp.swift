@@ -7,6 +7,7 @@ struct WeatherWatchApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @State private var store = WatchStore()
     @State private var session: WatchSessionManager?
+    @State private var wasInBackground = false
 
     var body: some Scene {
         WindowGroup {
@@ -19,10 +20,14 @@ struct WeatherWatchApp: App {
                     WatchBackgroundRefresh.schedule()
                 }
         }
-        .onChange(of: scenePhase) { previous, phase in
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { wasInBackground = true }
             // Boot already refreshes a cold open. Raising the watch again
             // does not re-run that task, so the suspended screen would stay.
-            guard phase == .active, previous == .background else { return }
+            // The scene passes through `.inactive` on the way, so the previous
+            // phase is never `.background` here.
+            guard phase == .active, wasInBackground else { return }
+            wasInBackground = false
             Task { await store.refresh() }
         }
         // §7.4 — refresh the forecast, reload complications, then queue the next.
