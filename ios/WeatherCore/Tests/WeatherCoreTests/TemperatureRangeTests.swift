@@ -188,7 +188,7 @@ final class TemperatureRangeTests: XCTestCase {
             XCTAssertLessThan(tip, ring + 4)
             // A couple of points past the near end of the words, not down
             // below them and not back through the letters.
-            let nearEdge = onLeft ? label.maxX : label.minX
+            let nearEdge = onLeft ? label.maxX : label.x
             XCTAssertEqual(shaft.start.x, nearEdge, accuracy: 8)
             XCTAssertGreaterThan(shaft.start.y, label.y)
             XCTAssertLessThan(shaft.start.y, label.maxY)

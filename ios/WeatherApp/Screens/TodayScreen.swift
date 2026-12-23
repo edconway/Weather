@@ -21,9 +21,6 @@ struct TodayScreen: View {
     @State private var fold: DuoDivision?
     @State private var hingeSeparates = false
     @State private var occlusion = DuoPadding.zero
-    /// The fold reports no regions on its first layout passes. This counts a
-    /// few more reads so the hinge arrives without waiting for another resize.
-    @State private var regionProbe = 0
 
     var body: some View {
         NavigationStack {
@@ -85,27 +82,12 @@ struct TodayScreen: View {
         ScrollViewReader { proxy in
             arranged(arrangement, proxy: proxy)
             .background {
-                GeometryReader { geo in
-                    let _ = regionProbe
-                    Color.clear.preference(
-                        key: DuoMetricsKey.self,
-                        value: metrics(in: geo))
+                DuoMetricsReader { metrics in
+                    canvas = metrics.size
+                    fold = metrics.fold
+                    hingeSeparates = metrics.hingeSeparates
+                    occlusion = metrics.occlusion
                 }
-            }
-            .task {
-                // The first layout passes report no regions, and a fold from
-                // flat to book can change the hinge without changing the size.
-                // Reading again while this page is up picks up both.
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: .milliseconds(250))
-                    regionProbe += 1
-                }
-            }
-            .onPreferenceChange(DuoMetricsKey.self) { metrics in
-                canvas = metrics.size
-                fold = metrics.fold
-                hingeSeparates = metrics.hingeSeparates
-                occlusion = metrics.occlusion
             }
             .background { WindowTopInset(top: $topInset) }
             .onChange(of: store.pendingPanelJump) { _, panel in
@@ -129,19 +111,6 @@ struct TodayScreen: View {
         case .tent(let top, let gap, let bottom):
             tentCanvas(proxy: proxy, top: top, gap: gap, bottom: bottom)
         }
-    }
-
-    private func metrics(in geo: GeometryProxy) -> DuoMetrics {
-        let reading = DuoFold.reading(in: geo)
-        let padding = DuoOcclusionLayout.padding(
-            frames: reading.occlusions,
-            containerWidth: Double(geo.size.width),
-            containerHeight: Double(geo.size.height))
-        return DuoMetrics(
-            size: geo.size,
-            fold: reading.division,
-            hingeSeparates: reading.hingeSeparates,
-            occlusion: padding)
     }
 
     /// Cover, and any window the system does not divide. One scroll, so the
@@ -176,10 +145,7 @@ struct TodayScreen: View {
                     placeName: placeName,
                     showsGPS: store.activeSource == .geo,
                     nowLine: nowLine(conditions),
-                    updated: ScreenPresentation.updatedPhrase(
-                        fetchedAt: store.forecastUpdatedAt,
-                        now: Date(),
-                        timeZone: store.locationTimeZone).text,
+                    updated: updatedText,
                     selected: selectedPanel,
                     onPlace: { showingSearch = true },
                     onSelect: { jump($0, proxy: proxy) }
@@ -281,6 +247,8 @@ struct TodayScreen: View {
                 outlook: outlook(forecast: forecast, conditions: conditions),
                 topInset: topInset,
                 formatter: store.formatter,
+                updated: updatedText,
+                refreshFailed: store.refreshFailed,
                 onSearch: { showingSearch = true },
                 onSettings: { showingSettings = true },
                 onVoice: { jump($0, proxy: proxy) }
@@ -293,6 +261,14 @@ struct TodayScreen: View {
                 }
             }
         }
+    }
+
+    private var updatedText: String {
+        let phrase = ScreenPresentation.updatedPhrase(
+            fetchedAt: store.forecastUpdatedAt, now: Date(), timeZone: store.locationTimeZone).text
+        return store.refreshFailed
+            ? phrase.replacingOccurrences(of: "Updated", with: "Not updated since")
+            : phrase
     }
 
     private var placeName: String {
@@ -466,11 +442,21 @@ struct TodayScreen: View {
                     detailText: Subtitles.hourlyTemp(store),
                     onOpenDetail: { detailKind = .hourlyTemp })
             } second: {
-                DailyTempChart(
-                    points: store.dailyPoints, series: .temperature,
-                    formatter: store.formatter, timeZone: timeZone,
-                    detailText: Subtitles.dailyTemp(store),
-                    onOpenDetail: { detailKind = .dailyTemp })
+                VStack(alignment: .leading, spacing: 16) {
+                    if store.hourlyNormalsFailed || store.climatologyFailed {
+                        HistoryRetryRow(message: "Comparison with normal didn\u{2019}t load") {
+                            store.retryHistory()
+                        }
+                    }
+                    WeekAgainstNormal(
+                        points: store.dailyPoints,
+                        formatter: store.formatter, timeZone: timeZone)
+                    DailyTempChart(
+                        points: store.dailyPoints, series: .temperature,
+                        formatter: store.formatter, timeZone: timeZone,
+                        detailText: Subtitles.dailyTemp(store),
+                        onOpenDetail: { detailKind = .dailyTemp })
+                }
             }
         }
         .background { sectionTop(.temperature) }
@@ -523,7 +509,8 @@ struct TodayScreen: View {
             if let forecast = store.forecast, let conditions = store.conditions {
                 RainTotalsRow(
                     totals: ScreenPresentation.rainTotals(
-                        forecast: forecast, conditions: conditions, dailyRain: store.dailyRain),
+                        forecast: forecast, conditions: conditions,
+                        dailyRain: store.dailyRain, pastRain: store.pastRain),
                     formatter: store.formatter)
             }
             chartPair {
@@ -545,6 +532,8 @@ struct TodayScreen: View {
                     thisYear: store.ytdRain?.thisYear ?? 0, timeZone: timeZone,
                     detailText: Subtitles.ytdRain(store),
                     onOpenDetail: { detailKind = .ytdRain })
+            } else if store.ytdFailed {
+                HistoryRetryRow(message: "Year-to-date rainfall didn\u{2019}t load") { store.retryHistory() }
             } else {
                 ChartPlaceholder(message: "Loading year-to-date rainfall…")
                     // Retry if the first archive fetch failed — section
@@ -566,6 +555,8 @@ struct TodayScreen: View {
                     formatter: store.formatter,
                     detailText: Subtitles.climate(store),
                     onOpenDetail: { detailKind = .climate })
+            } else if store.climatologyFailed {
+                HistoryRetryRow(message: "Climate history didn\u{2019}t load") { store.retryHistory() }
             } else {
                 ChartPlaceholder(message: "Loading climate data…")
                     .onAppear { store.ensureClimatology() }
@@ -603,7 +594,7 @@ struct TodayScreen: View {
 
     private var wetBulbHiddenDetail: String {
         guard let conditions = store.conditions else {
-            return "Charts hidden while it stays under 15°."
+            return "Charts hidden while it stays under \(store.formatter.temperatureShort(15))."
         }
         return ScreenPresentation.wetBulbHiddenDetail(
             conditions: conditions, hourlyNormals: store.hourlyNormals, formatter: store.formatter)

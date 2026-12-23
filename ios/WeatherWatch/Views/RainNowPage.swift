@@ -22,9 +22,11 @@ struct RainNowPage: View {
         rain.minutes.map(\.intensityMillimetresPerHour).max() ?? 0
     }
 
-    private var yTop: Double {
-        let displayed = formatter.precipitationValue(peak)
-        return max(displayed * 1.25, formatter.precipitationValue(0.5))
+    private var scale: RainRateScale { RainRateScale(peak: peak) }
+
+    /// The ends only: three names do not fit beside a chart this short.
+    private var labelledBands: [RainRateScale.Band] {
+        scale.bands.filter { $0.name != "Moderate" }
     }
 
     private var roomy: Bool { dynamicTypeSize > .large }
@@ -167,7 +169,7 @@ struct RainNowPage: View {
             .foregroundStyle(WatchPalette.rain)
             .lineStyle(StrokeStyle(lineWidth: 1.5))
         }
-        .chartYScale(domain: 0 ... yTop)
+        .chartYScale(domain: 0 ... formatter.precipitationValue(scale.top), type: .squareRoot)
         .chartXAxis {
             AxisMarks(values: axisDates) { value in
                 AxisGridLine()
@@ -180,13 +182,20 @@ struct RainNowPage: View {
             }
         }
         .chartYAxis {
-            AxisMarks(position: .leading, values: [0, yTop]) { value in
+            AxisMarks(
+                position: .leading,
+                values: [0, RainRateScale.moderateFrom, RainRateScale.heavyFrom]
+                    .map(formatter.precipitationValue)
+            ) { _ in
                 AxisGridLine()
+            }
+            AxisMarks(
+                position: .leading,
+                values: labelledBands.map { formatter.precipitationValue($0.middle) }
+            ) { value in
                 AxisValueLabel {
-                    if let number = value.as(Double.self) {
-                        Text(formatter.precipitationAxis(displayValue: number))
-                            .font(.system(size: 9))
-                    }
+                    Text(labelledBands[value.index].name)
+                        .font(.system(size: 9))
                 }
             }
         }

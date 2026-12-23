@@ -89,6 +89,12 @@ public struct UnitFormatter: Sendable, Equatable {
         return "\(Int(temperatureValue(celsius).rounded()))°"
     }
 
+    /// A difference between two temperatures, unsigned: 3 °C is `3°` or `5°`,
+    /// never `37°`.
+    public func temperatureDeltaShort(_ celsiusDelta: Double) -> String {
+        "\(Int(abs(temperatureDelta(celsiusDelta)).rounded()))°"
+    }
+
     public func temperatureNumber(_ celsius: Double?) -> Int? {
         celsius.map { Int(temperatureValue($0).rounded()) }
     }

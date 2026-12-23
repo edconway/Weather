@@ -36,8 +36,9 @@ final class WatchNowColumnTests: XCTestCase {
 
     func testSpareHeightIsSpreadBetweenRows() {
         // A 42mm glass has room under a block that already fits a 40mm page.
-        let gap = WatchNowColumn.spreadGap(contentHeight: 122, containerHeight: 170, gaps: 4, minimum: 1)
-        XCTAssertEqual(gap, 13, accuracy: 0.01)
+        // The measured content is 122 of rows plus four minimum gaps.
+        let gap = WatchNowColumn.spreadGap(contentHeight: 126, containerHeight: 170, gaps: 4, minimum: 1)
+        XCTAssertEqual(gap, 12, accuracy: 0.01)
         let used = 122 + gap * 4
         XCTAssertEqual(used, 170, accuracy: 0.01)
     }

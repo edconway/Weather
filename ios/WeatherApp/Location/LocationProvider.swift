@@ -8,11 +8,15 @@ import WeatherCore
 /// minutes old is good enough (the browser's `maximumAge: 300000`).
 final class LocationProvider: NSObject, CLLocationManagerDelegate {
     private let manager = CLLocationManager()
-    private var continuation: CheckedContinuation<CLLocation, Error>?
+    /// Several callers can wait on one fix: the app can come back to the front
+    /// while the first launch is still waiting for permission.
+    private var waiters: [CheckedContinuation<CLLocation, Error>] = []
     private var timeoutTask: Task<Void, Never>?
 
     static let maximumCachedFixAge: TimeInterval = 5 * 60
     static let timeout: Duration = .seconds(15)
+    /// How long an unanswered permission prompt can hold the loading screen.
+    static let permissionTimeout: Duration = .seconds(60)
 
     override init() {
         super.init()
@@ -24,6 +28,10 @@ final class LocationProvider: NSObject, CLLocationManagerDelegate {
 
     var isDenied: Bool {
         manager.authorizationStatus == .denied || manager.authorizationStatus == .restricted
+    }
+
+    var isAuthorized: Bool {
+        manager.authorizationStatus == .authorizedWhenInUse || manager.authorizationStatus == .authorizedAlways
     }
 
     /// Requests authorization if needed, then resolves one fix.
@@ -40,22 +48,38 @@ final class LocationProvider: NSObject, CLLocationManagerDelegate {
         }
 
         return try await withCheckedThrowingContinuation { continuation in
-            self.continuation = continuation
-            manager.requestLocation()
-            timeoutTask = Task { [weak self] in
-                try? await Task.sleep(for: Self.timeout)
-                guard !Task.isCancelled else { return }
-                self?.finish(.failure(WeatherErrorBridge.timedOut))
+            waiters.append(continuation)
+            guard waiters.count == 1 else { return }
+            if manager.authorizationStatus == .notDetermined {
+                // Asking for a fix while the prompt is up fails with `.denied`
+                // before the person has answered. Wait for the answer.
+                startTimeout(Self.permissionTimeout)
+            } else {
+                requestFix()
             }
+        }
+    }
+
+    private func requestFix() {
+        manager.requestLocation()
+        startTimeout(Self.timeout)
+    }
+
+    private func startTimeout(_ duration: Duration) {
+        timeoutTask?.cancel()
+        timeoutTask = Task { [weak self] in
+            try? await Task.sleep(for: duration)
+            guard !Task.isCancelled else { return }
+            self?.finish(.failure(WeatherErrorBridge.timedOut))
         }
     }
 
     private func finish(_ result: Result<CLLocation, Error>) {
         timeoutTask?.cancel()
         timeoutTask = nil
-        guard let continuation else { return }
-        self.continuation = nil
-        continuation.resume(with: result)
+        let waiting = waiters
+        waiters.removeAll()
+        waiting.forEach { $0.resume(with: result) }
     }
 
     // MARK: - CLLocationManagerDelegate
@@ -74,12 +98,11 @@ final class LocationProvider: NSObject, CLLocationManagerDelegate {
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-        // The first `requestLocation` before authorization lands is a no-op, so
-        // retry once permission is granted while we are still waiting.
-        guard continuation != nil else { return }
+        // The answer to the prompt: ask for the fix the caller is waiting on.
+        guard !waiters.isEmpty else { return }
         switch manager.authorizationStatus {
         case .authorizedWhenInUse, .authorizedAlways:
-            manager.requestLocation()
+            requestFix()
         case .denied, .restricted:
             finish(.failure(WeatherErrorBridge.denied))
         default:

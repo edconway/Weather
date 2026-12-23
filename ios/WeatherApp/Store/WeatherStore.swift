@@ -32,6 +32,8 @@ final class WeatherStore {
     private(set) var conditions: CurrentConditions?
     private(set) var tempBand: TempBand?
     private(set) var dailyRain: [DailyRainNormal] = []
+    /// Normals for the seven days before today.
+    private(set) var pastRain: [DailyRainNormal] = []
     private(set) var hourlyNormals: HourlyNormals?
     private(set) var climatology: Climatology?
     private(set) var ytdRain: YTDRain?
@@ -43,6 +45,12 @@ final class WeatherStore {
     private(set) var applePointLabel: String?
     private(set) var forecastIsStale = false
     private(set) var forecastUpdatedAt: Date?
+    /// The last attempt to replace the forecast failed, so what is on screen is saved data.
+    private(set) var refreshFailed = false
+    /// A history request failed and nothing is retrying it. The screen offers "Try again".
+    private(set) var hourlyNormalsFailed = false
+    private(set) var climatologyFailed = false
+    private(set) var ytdFailed = false
 
     /// Set by a widget/complication deep link; `TodayScreen` observes this to
     /// scroll to the matching panel, then clears it.
@@ -175,6 +183,12 @@ final class WeatherStore {
     }
 
     func loadFromDeviceLocation() async {
+        // A place from last time: show its saved forecast now, and move only
+        // if the phone has. A fix can take 15 seconds.
+        if let saved = prefs.lastGeoLocation {
+            await loadGeo(saved)
+            return
+        }
         phase = .locating
         do {
             let fix = try await locationProvider.currentLocation()
@@ -190,18 +204,39 @@ final class WeatherStore {
         } catch {
             // 3. No fix and no data → search-first. With data → banner.
             if forecast == nil {
-                // A previously-saved GPS location beats an empty screen.
-                if let saved = prefs.lastGeoLocation {
-                    geoLocation = saved
-                    await load(saved)
-                } else {
-                    phase = .searchFirst(error.localizedDescription)
-                }
+                phase = .searchFirst(error.localizedDescription)
             } else {
+                phase = .loaded
                 banner = error.localizedDescription
             }
         }
     }
+
+    /// Loads a known device location while checking whether the phone has moved.
+    private func loadGeo(_ saved: WeatherLocation) async {
+        async let moved = movedLocation(from: saved)
+        await load(saved)
+        await follow(moved, from: saved)
+    }
+
+    /// Switches to a new device location, unless the user has since picked another place.
+    private func follow(_ moved: WeatherLocation?, from old: WeatherLocation) async {
+        guard let moved, activeSource == .geo, currentKey == old.cacheKey else { return }
+        await load(moved)
+    }
+
+    /// Where the phone is now, or nil if it is still near `old` or cannot say.
+    private func movedLocation(from old: WeatherLocation) async -> WeatherLocation? {
+        guard let fix = try? await locationProvider.currentLocation() else { return nil }
+        let latitude = fix.coordinate.latitude, longitude = fix.coordinate.longitude
+        let here = WeatherLocation(latitude: latitude, longitude: longitude, name: "", source: .geo)
+        guard here.distance(to: old) > Self.movedMetres else { return nil }
+        let name = await geocoder.name(latitude: latitude, longitude: longitude)
+        return WeatherLocation(latitude: latitude, longitude: longitude, name: name, source: .geo)
+    }
+
+    /// Far enough for the forecast to differ. Less than this is GPS jitter or a short walk.
+    private static let movedMetres: Double = 2_000
 
     // MARK: - Loading
 
@@ -246,13 +281,40 @@ final class WeatherStore {
     /// Called when the app comes back from the background. The numbers already
     /// on screen stay up while this replaces them.
     func refreshAfterReturning() async {
+        // Location was off and has since been allowed in Settings.
+        if forecast == nil, case .searchFirst = phase {
+            if locationProvider.isAuthorized { await loadFromDeviceLocation() }
+            return
+        }
         guard let location else { return }
         // Boot is still resolving a place. A loaded or failed screen can refresh
         // without clearing the numbers that are already up.
         if forecast == nil {
             guard case .failed = phase else { return }
         }
-        await refreshForecastFromNetwork(for: location)
+        // Minute rain covers one hour, and the phone may be somewhere else, so
+        // both are as stale as the forecast.
+        startAppleWeather(for: location, bypassHoldOff: false)
+        if activeSource == .geo, locationProvider.isAuthorized {
+            async let moved = movedLocation(from: location)
+            await refreshForecastFromNetwork(for: location)
+            retryHistory()
+            await follow(moved, from: location)
+        } else {
+            await refreshForecastFromNetwork(for: location)
+            retryHistory()
+        }
+    }
+
+    /// Asks again for any history that failed. Does nothing when none did.
+    func retryHistory() {
+        guard let location, forecast != nil else { return }
+        if hourlyNormalsFailed {
+            hourlyNormalsFailed = false
+            startBackgroundLoads(for: location)
+        }
+        if climatologyFailed { ensureClimatology() }
+        if ytdFailed { ensureYTD() }
     }
 
     /// Replaces the visible forecast. A failure leaves the last good reading
@@ -265,7 +327,8 @@ final class WeatherStore {
             publishForecast(response, isStale: false, savedAt: now())
             return true
         } catch {
-            guard currentKey == target.cacheKey else { return false }
+            guard currentKey == target.cacheKey, !Self.isCancellation(error) else { return false }
+            refreshFailed = true
             if forecast == nil {
                 phase = .failed(error.localizedDescription)
             }
@@ -276,6 +339,7 @@ final class WeatherStore {
     private func publishForecast(
         _ response: ForecastResponse, isStale: Bool, savedAt: Date?
     ) {
+        let previousDay = conditions?.todayString
         forecast = response
         conditions = CurrentConditions(forecast: response, now: now())
         forecastIsStale = isStale
@@ -283,8 +347,25 @@ final class WeatherStore {
         phase = .loaded
         if !isStale {
             banner = nil
+            refreshFailed = false
         }
+        deriveFromClimatology()
+        if let previousDay, previousDay != conditions?.todayString { startNewDay() }
         onDataChanged?()
+    }
+
+    /// Left open past midnight: "today" has moved, so its normals must too.
+    private func startNewDay() {
+        guard let location else { return }
+        if hourlyNormals != nil { startBackgroundLoads(for: location) }
+        if ytdRain != nil {
+            ytdRequested = false
+            ensureYTD()
+        }
+    }
+
+    private static func isCancellation(_ error: Error) -> Bool {
+        error is CancellationError || (error as? URLError)?.code == .cancelled || Task.isCancelled
     }
 
     func retry() async {
@@ -300,18 +381,12 @@ final class WeatherStore {
         guard let location else { return }
         isRefreshing = true
         defer { isRefreshing = false }
-        do {
-            let response = try await repository.refreshForecast(for: location)
-            guard currentKey == location.cacheKey else { return }
-            forecast = response
-            conditions = CurrentConditions(forecast: response, now: now())
-            forecastIsStale = false
-            forecastUpdatedAt = now()
-            banner = nil
-            onDataChanged?()
-        } catch {
-            banner = error.localizedDescription
+        await refreshForecastFromNetwork(for: location)
+        guard currentKey == location.cacheKey else { return }
+        if refreshFailed, forecast != nil {
+            banner = Self.staleBannerText(savedAt: forecastUpdatedAt)
         }
+        retryHistory()
         await loadAppleWeather(for: location, bypassHoldOff: true)
     }
 
@@ -338,8 +413,11 @@ final class WeatherStore {
     }
 
     private func loadAppleWeather(for target: WeatherLocation, bypassHoldOff: Bool) async {
-        applePointLabel = PrecisePlaceLabel.coordinates(
-            latitude: target.latitude, longitude: target.longitude)
+        // A refresh keeps the name already showing rather than flashing coordinates.
+        if applePointLabel == nil {
+            applePointLabel = PrecisePlaceLabel.coordinates(
+                latitude: target.latitude, longitude: target.longitude)
+        }
         async let snapshot = appleClient.fetch(
             latitude: target.latitude,
             longitude: target.longitude,
@@ -356,11 +434,17 @@ final class WeatherStore {
 
     private func loadHourlyNormals(for target: WeatherLocation) async {
         let timeZone = forecast?.locationTimeZone ?? .current
-        guard let normals = try? await repository.hourlyNormals(
-            for: target, now: now(), timeZone: timeZone) else { return }
-        guard currentKey == target.cacheKey else { return }
-        hourlyNormals = normals
-        onDataChanged?()
+        do {
+            let normals = try await repository.hourlyNormals(
+                for: target, now: now(), timeZone: timeZone)
+            guard currentKey == target.cacheKey else { return }
+            hourlyNormals = normals
+            hourlyNormalsFailed = false
+            onDataChanged?()
+        } catch {
+            guard currentKey == target.cacheKey, !Self.isCancellation(error) else { return }
+            hourlyNormalsFailed = hourlyNormals == nil
+        }
     }
 
     /// §1.4.7 — called from the temperature panel's `onAppear`, replacing the
@@ -368,6 +452,7 @@ final class WeatherStore {
     func ensureClimatology() {
         guard !climatologyRequested, let target = location else { return }
         climatologyRequested = true
+        climatologyFailed = false
         loadTasks.append(Task { [weak self] in
             await self?.loadClimatology(for: target)
         })
@@ -380,25 +465,33 @@ final class WeatherStore {
                 for: target, now: now(), timeZone: timeZone)
             guard currentKey == target.cacheKey else { return }
             climatology = climate
-            tempBand = TempBandDeriver.derive(
-                climatology: climate, now: now(), timeZone: timeZone)
-            if let forecast, let conditions {
-                dailyRain = DailyRainDeriver.derive(
-                    forecast: forecast, climatology: climate,
-                    todayIndex: conditions.todayIndex)
-            }
+            deriveFromClimatology()
             onDataChanged?()
         } catch {
-            guard currentKey == target.cacheKey else { return }
-            // Silent: the hero and forecast-only charts remain perfectly usable.
+            guard currentKey == target.cacheKey, !Self.isCancellation(error) else { return }
+            // The hero and forecast-only charts remain usable; the sections
+            // that need history say so and offer another go.
             climatologyRequested = false
+            climatologyFailed = true
         }
+    }
+
+    /// Everything that lines history up with "today". Runs when either side changes.
+    private func deriveFromClimatology() {
+        guard let climatology, let forecast, let conditions else { return }
+        tempBand = TempBandDeriver.derive(
+            climatology: climatology, now: now(), timeZone: forecast.locationTimeZone)
+        dailyRain = DailyRainDeriver.derive(
+            forecast: forecast, climatology: climatology, todayIndex: conditions.todayIndex)
+        pastRain = DailyRainDeriver.derivePast(
+            forecast: forecast, climatology: climatology, todayIndex: conditions.todayIndex)
     }
 
     /// Called from the YTD chart's `onAppear`.
     func ensureYTD() {
         guard !ytdRequested, let target = location else { return }
         ytdRequested = true
+        ytdFailed = false
         loadTasks.append(Task { [weak self] in
             await self?.loadYTD(for: target)
         })
@@ -416,8 +509,9 @@ final class WeatherStore {
             }
             rebuildYTDSeries()
         } catch {
-            guard currentKey == target.cacheKey else { return }
+            guard currentKey == target.cacheKey, !Self.isCancellation(error) else { return }
             ytdRequested = false
+            ytdFailed = ytdRain == nil
         }
     }
 
@@ -451,7 +545,7 @@ final class WeatherStore {
         switch source {
         case .geo:
             if let geoLocation {
-                await load(geoLocation)
+                await loadGeo(geoLocation)
             } else {
                 await loadFromDeviceLocation()
             }
@@ -474,6 +568,7 @@ final class WeatherStore {
     private func resetDerivedData() {
         tempBand = nil
         dailyRain = []
+        pastRain = []
         hourlyNormals = nil
         climatology = nil
         ytdRain = nil
@@ -484,5 +579,9 @@ final class WeatherStore {
         appleWeather = nil
         applePointLabel = nil
         banner = nil
+        refreshFailed = false
+        hourlyNormalsFailed = false
+        climatologyFailed = false
+        ytdFailed = false
     }
 }

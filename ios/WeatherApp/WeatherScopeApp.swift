@@ -7,6 +7,7 @@ struct WeatherScopeApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @State private var store = WeatherStore()
     @State private var session = PhoneSessionManager()
+    @State private var wasInBackground = false
 
     init() {
         // §7.4 — registration must happen before launch finishes.
@@ -22,13 +23,17 @@ struct WeatherScopeApp: App {
                     store.pendingPanelJump = AppConfig.panel(from: url)
                 }
         }
-        .onChange(of: scenePhase) { previous, phase in
+        .onChange(of: scenePhase) { _, phase in
             if phase == .background {
+                wasInBackground = true
                 BackgroundRefresh.schedule()
             }
             // A cold open refreshes from `boot`. This covers the return from
             // the background, which otherwise left the suspended screen as it was.
-            if phase == .active, previous == .background {
+            // The scene passes through `.inactive` on the way, so the previous
+            // phase is never `.background` here.
+            if phase == .active, wasInBackground {
+                wasInBackground = false
                 Task { await store.refreshAfterReturning() }
             }
         }
