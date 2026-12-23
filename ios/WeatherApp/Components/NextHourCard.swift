@@ -14,6 +14,8 @@ struct NextHourCard: View {
     /// True when Apple's minutes include rain, so the card reads ahead of the hourly estimate.
     var emphasize: Bool = false
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     private var summary: (headline: String, detail: String) {
         AppleWeatherStatus.summary(minutes: minutes, timeZone: timeZone, formatter: formatter)
     }
@@ -57,9 +59,9 @@ struct NextHourCard: View {
                 .foregroundStyle(Palette.rainSeries)
                 .lineStyle(StrokeStyle(lineWidth: 2))
             }
-            .chartYScale(domain: 0 ... yTop)
+            .chartYScale(domain: 0 ... formatter.precipitationValue(scale.top), type: .squareRoot)
             .chartXAxis {
-                AxisMarks(values: .stride(by: .minute, count: 15)) { value in
+                AxisMarks(values: .stride(by: .minute, count: typeSize >= .xxLarge ? 30 : 15)) { value in
                     AxisGridLine()
                     if let label = minuteAxisLabel(for: value) {
                         AxisValueLabel(label)
@@ -67,16 +69,24 @@ struct NextHourCard: View {
                 }
             }
             .chartYAxis {
-                AxisMarks(position: .leading) { value in
+                AxisMarks(
+                    position: .leading,
+                    values: [0, RainRateScale.moderateFrom, RainRateScale.heavyFrom]
+                        .map(formatter.precipitationValue)
+                ) { _ in
                     AxisGridLine()
-                    AxisValueLabel {
-                        if let number = value.as(Double.self) {
-                            Text(formatter.precipitationAxis(displayValue: number))
-                        }
+                }
+                AxisMarks(
+                    position: .leading,
+                    values: scale.bands.map { formatter.precipitationValue($0.middle) }
+                ) { value in
+                    AxisValueLabel(centered: false) {
+                        Text(scale.bands[value.index].name)
                     }
                 }
             }
             .frame(height: 118)
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
 
             if let attribution {
                 AppleAttributionView(attribution: attribution)
@@ -101,10 +111,7 @@ struct NextHourCard: View {
         return "\(place)\(summary.headline). \(summary.detail). Apple Weather, minute by minute."
     }
 
-    private var yTop: Double {
-        let displayed = formatter.precipitationValue(peak)
-        return max(displayed * 1.25, formatter.precipitationValue(0.5))
-    }
+    private var scale: RainRateScale { RainRateScale(peak: peak) }
 
     /// Hour:minute label for a date axis value. `AxisValueLabel` takes the
     /// string directly; a trailing closure that does not return a view is

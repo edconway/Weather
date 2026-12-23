@@ -14,9 +14,17 @@ struct HeroView: View {
     let outlook: ScreenPresentation.RainOutlook
     let topInset: CGFloat
     let formatter: UnitFormatter
+    /// `Updated 17:48`, or `Not updated since 12:48` after a failed refresh.
+    let updated: String
+    let refreshFailed: Bool
     let onSearch: () -> Void
     let onSettings: () -> Void
     let onVoice: (PanelID) -> Void
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    /// Larger text: the five figures become a list instead of five thin columns.
+    private var stacked: Bool { typeSize >= .xLarge }
 
     private var atmosphere: Atmosphere.Colors {
         Atmosphere.colors(code: conditions.conditionCode, isDay: conditions.isDay)
@@ -25,6 +33,7 @@ struct HeroView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             chrome
+            if stacked { updatedLine.padding(.top, 6) }
             temperatureRow
             if let gauge {
                 TemperatureRangeGauge(
@@ -34,6 +43,8 @@ struct HeroView: View {
                     weatherBackground: atmosphere.mid,
                     ink: .chalk,
                     seed: gaugeSeed)
+                    // Its labels share one line, so they stop growing here.
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     .padding(.top, 10)
             }
             stats
@@ -58,20 +69,24 @@ struct HeroView: View {
                         .font(.caption.weight(.semibold))
                     Text(placeName)
                         .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
+                        .lineLimit(stacked ? 2 : 1)
+                        .multilineTextAlignment(.leading)
                     Image(systemName: "chevron.down")
                         .font(.caption2.weight(.bold))
                         .opacity(0.8)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
-                .background(Color.white.opacity(0.14), in: Capsule())
+                .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             }
             .buttonStyle(.plain)
+            .layoutPriority(1)
             .accessibilityLabel("Location: \(placeName)")
             .accessibilityHint("Search for a different location")
 
             Spacer(minLength: 8)
+
+            if !stacked { updatedLine }
 
             Button(action: onSettings) {
                 Image(systemName: "gearshape.fill")
@@ -80,8 +95,22 @@ struct HeroView: View {
                     .background(Color.white.opacity(0.14), in: Circle())
             }
             .buttonStyle(.plain)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .accessibilityLabel("Settings")
         }
+    }
+
+    private var updatedLine: some View {
+        HStack(spacing: 4) {
+            if refreshFailed { Image(systemName: "exclamationmark.arrow.circlepath") }
+            Text(updated)
+                .lineLimit(stacked ? nil : 1)
+                .minimumScaleFactor(0.8)
+        }
+        .font(.caption.weight(refreshFailed ? .semibold : .regular))
+        .foregroundStyle(refreshFailed ? Color(red: 1, green: 0.84, blue: 0.5) : atmosphere.secondaryForeground)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(updated)
     }
 
     private var temperatureRow: some View {
@@ -90,11 +119,12 @@ struct HeroView: View {
             HStack(alignment: .firstTextBaseline, spacing: 0) {
                 Text(formatter.temperatureNumber(conditions.temperature).map(String.init) ?? "—")
                     .font(.system(size: 64, weight: .semibold, design: .rounded))
-                    .minimumScaleFactor(0.6)
                     .lineLimit(1)
                 Text("°")
                     .font(.system(size: 32, weight: .semibold, design: .rounded))
             }
+            // The temperature is never the part that gives way; the words wrap.
+            .fixedSize()
             Text(conditions.condition.label + feels)
                 .font(.title3.weight(.semibold))
                 .lineLimit(2)
@@ -122,10 +152,9 @@ struct HeroView: View {
                 Text(voice.headline)
                     .font(.subheadline.weight(.semibold))
                     .multilineTextAlignment(.leading)
-                    .lineLimit(2)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
-                    .background(Color.white.opacity(0.18), in: Capsule())
+                    .background(Color.white.opacity(0.18), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             }
             .buttonStyle(.plain)
             .padding(.top, 14)
@@ -144,39 +173,31 @@ struct HeroView: View {
     }
 
     private var stats: some View {
-        HStack(alignment: .top, spacing: 6) {
+        let layout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 6))
+        return layout {
             stat("Rain", outlook.heroValue)
             stat("Wind", formatter.wind(conditions.windSpeed))
             stat(conditions.isDay ? "UV" : "UV peak", formatter.uvIndexCompact(conditions.uvIndex))
             if let sun {
-                sunStat("Sunrise", sun.sunrise, symbol: SunEvent.Kind.sunrise.symbolName)
-                sunStat("Sunset", sun.sunset, symbol: SunEvent.Kind.sunset.symbolName)
+                stat("Sunrise", sun.sunrise)
+                stat("Sunset", sun.sunset)
             }
         }
         .padding(.top, 16)
     }
 
-    private func sunStat(_ label: String, _ time: String, symbol: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Label(label, systemImage: symbol)
-                .font(.caption)
-                .foregroundStyle(atmosphere.secondaryForeground)
-                .labelStyle(.titleAndIcon)
-            Text(time)
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(label): \(time)")
-    }
-
     private func stat(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        let layout = stacked
+            ? AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+        return layout {
             Text(label)
                 .font(.caption)
                 .foregroundStyle(atmosphere.secondaryForeground)
+                .lineLimit(1)
+            if stacked { Spacer(minLength: 0) }
             Text(value)
                 .font(.subheadline.weight(.semibold))
                 .lineLimit(2)

@@ -281,26 +281,34 @@ public enum ScreenPresentation {
     /// Last 7 days and the next 7 days of Open-Meteo daily totals.
     /// Month-to-date is omitted: the archive model has no month-to-date field.
     public static func rainTotals(
-        forecast: ForecastResponse, conditions: CurrentConditions, dailyRain: [DailyRainNormal]
+        forecast: ForecastResponse, conditions: CurrentConditions,
+        dailyRain: [DailyRainNormal], pastRain: [DailyRainNormal] = []
     ) -> RainWindowTotals {
         let daily = forecast.daily
         let today = conditions.todayIndex
         let lastStart = max(0, today - 7)
         let nextEnd = min(daily.time.count, today + 7)
         var byDate: [String: Double] = [:]
-        for row in dailyRain { byDate[row.date] = row.histMeanMm }
-        func sum(_ range: Range<Int>, normal: Bool) -> Double {
-            range.reduce(0) { partial, index in
-                let date = daily.time[index]
-                if normal { return partial + (byDate[date] ?? 0) }
-                return partial + (daily.precipitationSum.value(at: index) ?? 0)
+        for row in pastRain + dailyRain { byDate[row.date] = row.histMeanMm }
+        func sum(_ range: Range<Int>) -> Double {
+            range.reduce(0) { $0 + (daily.precipitationSum.value(at: $1) ?? 0) }
+        }
+        // A window with a missing day has no normal. Counting the gap as zero
+        // is how a wet week came to read "normally dry".
+        func normal(_ range: Range<Int>) -> Double? {
+            guard !range.isEmpty else { return nil }
+            var total = 0.0
+            for index in range {
+                guard let mean = byDate[daily.time[index]] else { return nil }
+                total += mean
             }
+            return total
         }
         return RainWindowTotals(
-            last7: sum(lastStart..<today, normal: false),
-            lastNormal: dailyRain.isEmpty ? nil : sum(lastStart..<today, normal: true),
-            next7: sum(today..<nextEnd, normal: false),
-            nextNormal: dailyRain.isEmpty ? nil : sum(today..<nextEnd, normal: true))
+            last7: sum(lastStart..<today),
+            lastNormal: normal(lastStart..<today),
+            next7: sum(today..<nextEnd),
+            nextNormal: normal(today..<nextEnd))
     }
 
     /// Location-local "Updated HH:MM", matching the website pin.
@@ -329,13 +337,14 @@ public enum ScreenPresentation {
     public static func wetBulbHiddenDetail(
         conditions: CurrentConditions, hourlyNormals: HourlyNormals?, formatter: UnitFormatter
     ) -> String {
+        let hidden = "Charts hidden while it stays under \(formatter.temperatureShort(15))."
         guard let now = conditions.wetBulbNow,
               let norm = hourlyNormals?.wetBulb.avgByHour.value(at: conditions.currentHour) ?? nil
-        else { return "Charts hidden while it stays under 15°." }
+        else { return hidden }
         let delta = now - norm
         let shown = Int(formatter.temperatureDelta(abs(delta)).rounded())
         let side = delta < 0 ? "below" : "above"
-        return "\(shown)° \(side) the usual for the hour. Charts hidden while it stays under 15°."
+        return "\(shown)° \(side) the usual for the hour. \(hidden)"
     }
 
     public static func maxWetBulb(_ forecast: ForecastResponse) -> Double? {

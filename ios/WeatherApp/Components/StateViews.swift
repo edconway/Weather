@@ -105,3 +105,33 @@ struct ChartPlaceholder: View {
         .accessibilityElement(children: .combine)
     }
 }
+
+/// Stands in for history that failed to load, in place of a spinner that never ends.
+struct HistoryRetryRow: View {
+    let message: String
+    let retry: () -> Void
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { text; Spacer(minLength: 8); button }
+            VStack(alignment: .leading, spacing: 8) { text; button }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private var text: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(message).font(.subheadline.weight(.semibold))
+            Text("The forecast isn\u{2019}t affected.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var button: some View {
+        Button("Try again", action: retry)
+            .font(.subheadline.weight(.semibold))
+    }
+}

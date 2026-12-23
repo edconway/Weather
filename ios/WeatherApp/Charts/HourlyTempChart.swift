@@ -113,7 +113,7 @@ struct HourlyTempChart: View {
         let tag = point.isPast ? " · actual" : (selected == nil ? "" : " · forecast")
         if let normal = normal(point) {
             let delta = value - normal
-            let absDelta = formatter.temperatureShort(abs(delta))
+            let absDelta = formatter.temperatureDeltaShort(delta)
             let relation = delta > 0.05 ? "above" : (delta < -0.05 ? "below" : "near")
             if abs(delta) <= 0.05 {
                 return ChartReadout(

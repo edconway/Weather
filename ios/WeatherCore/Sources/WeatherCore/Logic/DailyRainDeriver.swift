@@ -38,4 +38,17 @@ public enum DailyRainDeriver {
                 p90Mm: Stats.p90(rains))
         }
     }
+
+    /// The seven days before today, for the "last 7 days" total. Kept apart
+    /// from `derive` because callers read its first row as today.
+    public static func derivePast(
+        forecast: ForecastResponse,
+        climatology: Climatology,
+        todayIndex: Int
+    ) -> [DailyRainNormal] {
+        guard todayIndex > 0 else { return [] }
+        let start = max(0, todayIndex - 7)
+        return Array(derive(forecast: forecast, climatology: climatology, todayIndex: start)
+            .prefix(todayIndex - start))
+    }
 }

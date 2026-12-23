@@ -40,8 +40,21 @@ public actor WeatherRepository {
 
     // MARK: - Forecast
 
+    /// Any saved forecast, including one past its TTL. Launch paints this
+    /// immediately, then `refreshForecast` replaces it. Nil when nothing has
+    /// ever been saved for the place.
+    public func cachedForecast(for location: WeatherLocation) async -> Fetched<ForecastResponse>? {
+        guard let hit = await cache.readIgnoringExpiry(
+            ForecastResponse.self, kind: .forecast, location: location) else { return nil }
+        return Fetched(value: hit.value, isStale: !hit.isFresh, savedAt: hit.savedAt)
+    }
+
     /// Fresh cache → network → stale cache. The last step is what keeps the app
     /// usable in airplane mode with a warm cache (§11.3).
+    ///
+    /// A launch must not stop here. A fresh entry is still the previous
+    /// observation, so the stores show `cachedForecast` and then call
+    /// `refreshForecast`.
     public func forecast(for location: WeatherLocation) async throws -> Fetched<ForecastResponse> {
         if let cached = await cache.readFresh(
             ForecastResponse.self, kind: .forecast, location: location) {
