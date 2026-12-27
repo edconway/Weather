@@ -80,24 +80,30 @@ public enum TemperatureGaugeStyle: Equatable, Sendable {
     public var dotDiameter: Double {
         switch self {
         case .hero: return 20
-        case .row, .widget: return 14
+        case .row: return 14
+        // The watch content area is 141pt tall. A 14pt dot plus its ring
+        // does not leave room for the notes above and below it.
+        case .widget: return 8
         }
     }
 
-    /// Handwritten bracket, historic label, and the curved arrow.
+    /// Handwritten bracket and historic label.
+    /// The watch Now page uses `.widget` and keeps the notes. A list row does not.
     public var drawsHandwriting: Bool {
+        switch self {
+        case .hero, .widget: return true
+        case .row: return false
+        }
+    }
+
+    public var drawsValueLabels: Bool {
         switch self {
         case .hero: return true
         case .row, .widget: return false
         }
     }
 
-    public var drawsValueLabels: Bool {
-        switch self {
-        case .hero, .widget: return true
-        case .row: return false
-        }
-    }
+    var compactNotes: Bool { self == .widget }
 }
 
 public struct GaugePoint: Equatable, Sendable {
@@ -163,20 +169,6 @@ public struct GaugeCubic: Equatable, Sendable {
     }
 }
 
-public struct GaugeArrowGeometry: Equatable, Sendable {
-    public var curves: [GaugeCubic]
-    public var tip: GaugePoint
-    /// Unit vector at the tip, pointing at the dot.
-    public var finalTangent: GaugePoint
-    public var chevronLeft: GaugePoint
-    public var chevronRight: GaugePoint
-    public var label: GaugeRect
-
-    public var samples: [GaugePoint] {
-        curves.flatMap { $0.samples() }
-    }
-}
-
 public struct GaugePlacement: Equatable, Sendable {
     public var domain: TemperatureScaleDomain
     public var inset: Double
@@ -197,13 +189,19 @@ public struct GaugePlacement: Equatable, Sendable {
     public var lowLabel: GaugeRect?
     public var highLabel: GaugeRect?
     public var combinedLabel: GaugeRect?
-    public var arrow: GaugeArrowGeometry?
+    public var nowLabel: GaugeRect?
+    /// Phone only. A short curve from the end of “temperature now” to the dot.
+    public var nowArrow: [GaugeCubic] = []
     public var height: Double
     public var labelRotationDegrees: Double
     public var lowText: String
     public var highText: String
     public var historicText: String?
     public var nowText: String?
+    /// Shifts a note so its ink, not the font line box, sits in the label rect.
+    /// The phone leaves this at zero.
+    public var historicBias: Double = 0
+    public var nowBias: Double = 0
 }
 
 public enum TemperatureRangeLayout {
@@ -242,6 +240,19 @@ public enum TemperatureRangeLayout {
         let width = max(usableWidth, 0.001)
         let raw = inset + (temperature - domain.lower) / domain.span * width
         return min(inset + width, max(inset, raw))
+    }
+
+    /// Inverse of `x(temperature:)`, clamped to the track. Used to colour a
+    /// slice of the bar by the temperatures it actually covers.
+    public static func temperature(
+        atX x: Double,
+        domain: TemperatureScaleDomain,
+        inset: Double,
+        usableWidth: Double
+    ) -> Double {
+        let width = max(usableWidth, 0.001)
+        let fraction = min(1, max(0, (x - inset) / width))
+        return domain.lower + fraction * domain.span
     }
 
     public static func roundedDegrees(_ celsius: Double, unit: UnitTemperature) -> Int {
@@ -315,8 +326,7 @@ public enum TemperatureRangeLayout {
         unit: UnitTemperature,
         width: Double,
         seed: TemperatureGaugeSeed,
-        stackedLabels: Bool,
-        allowArrow: Bool = true
+        stackedLabels: Bool
     ) -> GaugePlacement {
         let data = data.normalized()
         let domain = domain(for: data)
@@ -345,28 +355,56 @@ public enum TemperatureRangeLayout {
         var bracketHighX: Double?
         var bracketNarrow = false
         var historicText: String?
-        let markerSize = markerFontSize(for: width)
+        let compact = style.compactNotes
+        let markerSize = markerFontSize(for: width, compact: compact)
+        // The watch reserves the ink of each note. Cedarville's line box is
+        // almost twice that tall, and using it pushed the bar off the screen.
+        // The phone keeps its own label heights.
+        let historicNote = compact ? compactInk(markerSize, above: typicalInkAbove, below: typicalInkBelow) : nil
+        let nowNote = compact ? compactInk(markerSize, above: nowInkAbove, below: nowInkBelow) : nil
+        let noteHeight = historicNote?.height ?? 26.0
+        let bracketSpan = compact ? 7.0 : 24.0
+        let nowHeight = nowNote?.height ?? 30.0
+        var historicBias = 0.0
+        var nowBias = 0.0
         if handwriting, hasAverage, let averageLow = data.averageLow, let averageHigh = data.averageHigh {
-            historicText = "HISTORIC AVERAGE \(degreeLabel(averageLow, unit: unit))–\(degreeLabel(averageHigh, unit: unit))"
+            // The phone keeps the historic-average wording. The watch says
+            // "typical range" because the usual numbers are already on the line above.
+            historicText = compact
+                ? "typical range"
+                : "historic average \(degreeLabel(averageLow, unit: unit))–\(degreeLabel(averageHigh, unit: unit))"
             let labelWidth = textWidth(historicText ?? "", fontSize: markerSize, handwriting: true)
             let center = slidCenter(
                 (map(averageLow) + map(averageHigh)) / 2,
                 labelWidth: labelWidth,
                 bounds: width)
-            historicLabel = GaugeRect(x: center - labelWidth / 2, y: y, width: labelWidth, height: 28)
-            y += 28 + 6
+            historicBias = historicNote?.bias ?? 0
+            y += compact ? 1 : 0
+            historicLabel = GaugeRect(x: center - labelWidth / 2, y: y, width: labelWidth, height: noteHeight)
+            y += noteHeight + (compact ? 1 : 4)
             bracketTop = y
-            y += 28
+            y += bracketSpan
+            bracketLegEnd = y
             bracketLowX = map(averageLow)
             bracketHighX = map(averageHigh)
-            bracketNarrow = abs((bracketHighX ?? 0) - (bracketLowX ?? 0)) < 40
+            bracketNarrow = abs((bracketHighX ?? 0) - (bracketLowX ?? 0)) < (compact ? 28 : 40)
+            if compact {
+                // The dot and its ring stand above the thin track. Keep the
+                // bracket above that ring even when the usual range covers
+                // the current temperature.
+                let markTop = hasCurrent
+                    ? style.dotDiameter / 2 + ringWidth
+                    : style.trackHeight / 2
+                let barTop = bracketLegEnd + 4 + markTop - barRow / 2
+                y = max(y, barTop)
+            }
         }
 
         let barCenterY = y + barRow / 2
         let trackTop = barCenterY - style.trackHeight / 2
-        if hasAverage, handwriting {
+        if hasAverage, handwriting, !compact {
             bracketLegEnd = trackTop - 4
-            bracketTop = bracketLegEnd - 24
+            bracketTop = bracketLegEnd - bracketSpan
         }
         y += barRow
 
@@ -395,21 +433,52 @@ public enum TemperatureRangeLayout {
 
         let dot: GaugePoint? = data.current.map { GaugePoint(x: map($0), y: barCenterY) }
         var nowText: String?
-        var arrow: GaugeArrowGeometry?
-        if handwriting, allowArrow, data.current != nil, let dot {
-            let nowWidth = textWidth("TEMPERATURE NOW", fontSize: markerSize, handwriting: true)
-            let nowRect = nowLabelRect(dotX: dot.x, y: y + 4, width: nowWidth, bounds: width)
-            let obstacles = [lowLabel, highLabel, combinedLabel].compactMap { $0 }
-            if let built = makeArrow(
-                dot: dot,
-                outerRadius: style.dotDiameter / 2 + ringWidth,
-                label: nowRect,
-                obstacles: obstacles,
-                bounds: width) {
-                arrow = built
-                nowText = "TEMPERATURE NOW"
-                y += 4 + 34
+        var nowLabel: GaugeRect?
+        if handwriting, data.current != nil {
+            let phrase = "temperature now"
+            if compact {
+                // The watch keeps the words centred. It does not draw an arrow.
+                let nowWidth = textWidth(phrase, fontSize: markerSize, handwriting: true)
+                let fitted = min(nowWidth, max(1, width - 8))
+                let center = slidCenter(width / 2, labelWidth: fitted, bounds: width)
+                let ringBottom = (dot?.y ?? barCenterY) + style.dotDiameter / 2 + ringWidth
+                nowBias = nowNote?.bias ?? 0
+                let wordTop = max(y + 1, ringBottom + 1)
+                nowLabel = GaugeRect(x: center - fitted / 2, y: wordTop, width: fitted, height: nowHeight)
+                nowText = phrase
+                y = wordTop + nowHeight + 2
+            } else if let dot {
+                // The phone sits the words on the side of the dot that has
+                // room, and flips near the ends of the bar so they stay on screen.
+                let advance = nowAdvanceEm * markerSize
+                let boxHeight = nowLineBoxEm * markerSize
+                let beside = style.dotDiameter / 2 + ringWidth + 10
+                let margin = 2.0
+                let onLeft = nowLabelOnLeft(
+                    dotX: dot.x, labelWidth: advance, beside: beside, margin: margin, bounds: width)
+                var origin = onLeft ? dot.x - beside - advance : dot.x + beside
+                origin = min(max(margin, origin), max(margin, width - margin - advance))
+                let ringBottom = dot.y + style.dotDiameter / 2 + ringWidth
+                let wordTop = max(y + 6, ringBottom + 6)
+                nowBias = 0
+                nowLabel = GaugeRect(x: origin, y: wordTop, width: advance, height: boxHeight)
+                nowText = phrase
+                y = wordTop + boxHeight
             }
+        }
+        // The phone draws a short arrow from the near end of the words to the dot.
+        // The watch does not.
+        let nowArrow: [GaugeCubic]
+        if !compact, let dot, let nowLabel, nowText != nil {
+            nowArrow = temperatureNowArrow(
+                label: nowLabel,
+                fontSize: markerSize,
+                rotation: labelRotation(seed: seed),
+                dot: dot,
+                ringRadius: style.dotDiameter / 2 + ringWidth,
+                seed: seed)
+        } else {
+            nowArrow = []
         }
 
         let curves = bracketCurves(
@@ -440,13 +509,16 @@ public enum TemperatureRangeLayout {
             lowLabel: lowLabel,
             highLabel: highLabel,
             combinedLabel: combinedLabel,
-            arrow: arrow,
+            nowLabel: nowLabel,
+            nowArrow: nowArrow,
             height: max(y, barRow),
             labelRotationDegrees: labelRotation(seed: seed),
             lowText: lowText,
             highText: highText,
             historicText: historicText,
-            nowText: arrow == nil ? nil : nowText)
+            nowText: nowText,
+            historicBias: historicBias,
+            nowBias: nowBias)
     }
 
     // MARK: - Pieces
@@ -474,13 +546,137 @@ public enum TemperatureRangeLayout {
         return (start, end)
     }
 
-    /// Large enough to read as a marker, small enough that "TEMPERATURE NOW"
-    /// still leaves a sweep up to a centred dot.
-    static func markerFontSize(for width: Double) -> Double {
-        let room = max(48, width / 2 - 32 - 4)
-        // "TEMPERATURE NOW": 14 letters at 0.70em and one 0.36em space.
-        let emPerPoint = 14 * 0.70 + 0.36
-        return min(18, max(14, room / emPerPoint))
+    /// The phone words sit beside the dot, on whichever side stays on screen.
+    private static func nowLabelOnLeft(
+        dotX: Double, labelWidth: Double, beside: Double, margin: Double, bounds: Double
+    ) -> Bool {
+        let fitsLeft = dotX - beside - labelWidth >= margin
+        let fitsRight = dotX + beside + labelWidth <= bounds - margin
+        if fitsLeft && !fitsRight { return true }
+        if fitsRight && !fitsLeft { return false }
+        return dotX >= bounds / 2
+    }
+
+    /// Short handwritten arrow on the phone. It leaves the ink of “temperature
+    /// now” at the end nearer the dot, a couple of points out, and stops just
+    /// short of the ring.
+    private static func temperatureNowArrow(
+        label: GaugeRect,
+        fontSize: Double,
+        rotation: Double,
+        dot: GaugePoint,
+        ringRadius: Double,
+        seed: TemperatureGaugeSeed
+    ) -> [GaugeCubic] {
+        let rightX = label.x + nowInkRightEm * fontSize
+        let leftX = label.x + nowInkLeftEm * fontSize
+        let fromRight = abs(rightX - dot.x) <= abs(leftX - dot.x)
+        let inkX = fromRight ? rightX : leftX
+        let letterMid = fromRight ? nowWMidEm : nowTMidEm
+        let inkY = label.y + nowAscenderEm * fontSize - letterMid * fontSize
+        let toward = dot.x >= inkX ? 1.0 : -1.0
+        let raw = GaugePoint(x: inkX + toward * 2.5, y: inkY)
+        let start = rotated(raw, around: GaugePoint(x: label.midX, y: label.midY), degrees: rotation)
+        let vx = dot.x - start.x
+        let vy = dot.y - start.y
+        let dist = max(hypot(vx, vy), 1)
+        let ux = vx / dist
+        let uy = vy / dist
+        let end = GaugePoint(
+            x: dot.x - ux * (ringRadius + 2.5),
+            y: dot.y - uy * (ringRadius + 2.5))
+        // Bend away from the words, and keep the curve leaving toward the dot.
+        let left = (x: -uy, y: ux)
+        let right = (x: uy, y: -ux)
+        let toWordsX = label.midX - start.x
+        let toWordsY = label.midY - start.y
+        let leftInto = left.x * toWordsX + left.y * toWordsY
+        let rightInto = right.x * toWordsX + right.y * toWordsY
+        let bowAxis = leftInto < rightInto ? left : right
+        let bow = 3.5 + unit(seed: seed, salt: 7) * 2
+        let lead = min(12, dist * 0.28)
+        let shaft = GaugeCubic(
+            start: start,
+            c1: GaugePoint(
+                x: start.x + ux * lead + bowAxis.x * bow * 0.25,
+                y: start.y + uy * lead + bowAxis.y * bow * 0.25),
+            c2: GaugePoint(
+                x: start.x + ux * dist * 0.62 + bowAxis.x * bow,
+                y: start.y + uy * dist * 0.62 + bowAxis.y * bow),
+            end: end)
+        let tx = (end.x - shaft.c2.x) / max(hypot(end.x - shaft.c2.x, end.y - shaft.c2.y), 1)
+        let ty = (end.y - shaft.c2.y) / max(hypot(end.x - shaft.c2.x, end.y - shaft.c2.y), 1)
+        func barb(degrees: Double, length: Double) -> GaugeCubic {
+            let angle = degrees * Double.pi / 180
+            let rx = -tx
+            let ry = -ty
+            let px = rx * cos(angle) + ry * sin(angle)
+            let py = -rx * sin(angle) + ry * cos(angle)
+            let tip = GaugePoint(x: end.x + px * length, y: end.y + py * length)
+            let bend = GaugePoint(
+                x: (end.x + tip.x) / 2 + bowAxis.x * 0.6,
+                y: (end.y + tip.y) / 2 + bowAxis.y * 0.6)
+            return GaugeCubic(start: end, c1: bend, c2: bend, end: tip)
+        }
+        return [shaft, barb(degrees: 30, length: 6), barb(degrees: -40, length: 4.5)]
+    }
+
+    /// SwiftUI’s positive rotation is clockwise on screen, where y points down.
+    private static func rotated(_ point: GaugePoint, around center: GaugePoint, degrees: Double) -> GaugePoint {
+        let radians = degrees * Double.pi / 180
+        let dx = point.x - center.x
+        let dy = point.y - center.y
+        let cosR = cos(radians)
+        let sinR = sin(radians)
+        return GaugePoint(
+            x: center.x + dx * cosR + dy * sinR,
+            y: center.y - dx * sinR + dy * cosR)
+    }
+
+    /// Cedarville Cursive line box. Ascender 1279, descender 663, em 1024.
+    static func cursiveLineHeight(_ fontSize: Double) -> Double {
+        fontSize * (1279.0 + 663.0) / 1024.0
+    }
+
+    /// Ink of "typical range", in em above and below the baseline.
+    private static let typicalInkAbove = 949.0 / 1024.0
+    private static let typicalInkBelow = 502.0 / 1024.0
+    /// Ink of "temperature now".
+    private static let nowInkAbove = 949.0 / 1024.0
+    private static let nowInkBelow = 257.0 / 1024.0
+    /// Cedarville “temperature now”, measured from the font. Em is 1024.
+    /// Advance 7035. The ink runs from the opening “t” (−179) to the “w” (7089).
+    private static let nowAdvanceEm = 7035.0 / 1024.0
+    private static let nowInkLeftEm = -178.69565217391303 / 1024.0
+    private static let nowInkRightEm = 7089.0 / 1024.0
+    private static let nowAscenderEm = 1279.0 / 1024.0
+    private static let nowLineBoxEm = (1279.0 + 663.0) / 1024.0
+    /// Vertical centre of the opening “t” and the closing “w”, above the baseline.
+    private static let nowTMidEm = 253.0 / 1024.0
+    private static let nowWMidEm = 186.0 / 1024.0
+    /// Line-box centre above the baseline. Ascender 1279, descender 663.
+    private static let lineCenterEm = 308.0 / 1024.0
+
+    /// A watch note sized to its ink, plus a point of padding on each side.
+    /// `bias` moves the text view so the ink, not the line box, fills that rect.
+    private static func compactInk(_ fontSize: Double, above: Double, below: Double) -> (height: Double, bias: Double) {
+        let height = (above + below) * fontSize + 1
+        let inkCenter = (above - below) / 2
+        let bias = (inkCenter - lineCenterEm) * fontSize
+        return (height, bias)
+    }
+
+    /// Cursive, large enough to read. The watch uses the compact size.
+    static func markerFontSize(for width: Double, compact: Bool = false) -> Double {
+        if compact {
+            // Capped so the notes, bracket, bar, and caption fit in the
+            // 141pt content height of a 40mm watch.
+            return min(9, max(8, width / 18))
+        }
+        let room = max(72, width / 2 - 16)
+        // "temperature now": 14 letters at 0.62em and one 0.34em space.
+        let emPerPoint = 14 * 0.62 + 0.34
+        return min(22, max(16, room / emPerPoint))
     }
 
     static func textWidth(_ text: String, fontSize: Double, handwriting: Bool) -> Double {
@@ -507,19 +703,6 @@ public enum TemperatureRangeLayout {
     private static func labelRect(centerX: Double, y: Double, width: Double, bounds: Double) -> GaugeRect {
         let x = min(max(0, centerX - width / 2), max(0, bounds - width))
         return GaugeRect(x: x, y: y, width: width, height: 24)
-    }
-
-    /// Pins the label to the outer edge of the side that leaves the longer
-    /// sweep from its inner edge up to the dot.
-    private static func nowLabelRect(dotX: Double, y: Double, width: Double, bounds: Double) -> GaugeRect {
-        let margin = 4.0
-        let fitted = min(width, max(1, bounds - margin * 2))
-        let rightX = bounds - margin - fitted
-        let leftX = margin
-        let rightSweep = rightX - dotX
-        let leftSweep = dotX - (leftX + fitted)
-        let x = rightSweep >= leftSweep ? rightX : leftX
-        return GaugeRect(x: x, y: y, width: fitted, height: 34)
     }
 
     private static func bracketCurves(
@@ -566,72 +749,6 @@ public enum TemperatureRangeLayout {
             c1: GaugePoint(x: x1, y: y + dy1),
             c2: GaugePoint(x: x2, y: y + dy2),
             end: GaugePoint(x: right, y: y))
-    }
-
-    private static func makeArrow(
-        dot: GaugePoint,
-        outerRadius: Double,
-        label: GaugeRect,
-        obstacles: [GaugeRect],
-        bounds: Double
-    ) -> GaugeArrowGeometry? {
-        let tip = GaugePoint(x: dot.x, y: dot.y + outerRadius + 2)
-        let labelOnRight = label.midX >= dot.x
-        // Leave from the inner edge of the words, level with the lettering.
-        let startX = min(max(labelOnRight ? label.x : label.maxX, 0), bounds)
-        let start = GaugePoint(x: startX, y: label.midY)
-        let blocked = obstacles.map { $0.inset(by: 2) }
-        let span = tip.x - start.x
-        let rise = max(start.y - tip.y, 8)
-        // Quarter-ellipse first. If that crosses a number, a slightly tighter
-        // hook that stays low until it is past the label. Both arrive vertically.
-        let attempts = [(lead: 0.45, lift: 0.55), (lead: 0.70, lift: 0.72)]
-        var chosen: GaugeCubic?
-        for attempt in attempts {
-            let curve = GaugeCubic(
-                start: start,
-                c1: GaugePoint(x: start.x + span * attempt.lead, y: start.y),
-                c2: GaugePoint(x: tip.x, y: tip.y + rise * attempt.lift),
-                end: tip)
-            let hits = curve.samples(count: 24).contains { sample in
-                blocked.contains { $0.contains(sample) }
-            }
-            if !hits {
-                chosen = curve
-                break
-            }
-        }
-        guard let curve = chosen else { return nil }
-        let approach = curve.c2
-        let approachLength = max(hypot(tip.x - approach.x, tip.y - approach.y), 0.001)
-        let tangent = GaugePoint(
-            x: (tip.x - approach.x) / approachLength,
-            y: (tip.y - approach.y) / approachLength)
-        let chevron = chevronPoints(tip: tip, tangent: tangent)
-        return GaugeArrowGeometry(
-            curves: [curve],
-            tip: tip,
-            finalTangent: tangent,
-            chevronLeft: chevron.left,
-            chevronRight: chevron.right,
-            label: label)
-    }
-
-    private static func chevronPoints(
-        tip: GaugePoint, tangent: GaugePoint
-    ) -> (left: GaugePoint, right: GaugePoint) {
-        let angle = 42.0 * Double.pi / 180
-        // A broad open head. The arms trail back from the tip.
-        let back = GaugePoint(x: -tangent.x, y: -tangent.y)
-        let length = 16.0
-        func arm(_ turn: Double) -> GaugePoint {
-            let c = cos(turn)
-            let s = sin(turn)
-            return GaugePoint(
-                x: tip.x + (back.x * c - back.y * s) * length,
-                y: tip.y + (back.x * s + back.y * c) * length)
-        }
-        return (arm(angle), arm(-angle))
     }
 
     private static func spoken(_ celsius: Double, unit: UnitTemperature) -> String {

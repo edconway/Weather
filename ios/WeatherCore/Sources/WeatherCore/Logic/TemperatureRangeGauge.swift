@@ -1,7 +1,8 @@
+import CoreText
 import SwiftUI
 
-/// Today's low–high as a colour bar, with the historic average in a felt-tip
-/// bracket and the current temperature marked by a curved arrow.
+/// A spectrum coloured by degrees, today's range outlined on it, the historic
+/// average in a hand-drawn bracket, and “temperature now” in that temperature's colour.
 public struct TemperatureRangeGauge: View {
     public var data: TemperatureRangeData
     public var style: TemperatureGaugeStyle
@@ -31,7 +32,6 @@ public struct TemperatureRangeGauge: View {
     @Environment(\.gaugeIncreasedContrast) private var gaugeIncreasedContrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.gaugePreviewReduceMotion) private var gaugePreviewReduceMotion
-    @State private var width: CGFloat = 320
     @State private var grown = true
     @State private var inkTrim: CGFloat = 1
 
@@ -48,27 +48,35 @@ public struct TemperatureRangeGauge: View {
     }
 
     public var body: some View {
-        let placement = TemperatureRangeLayout.placement(
+        // Report the width the parent offers. The old 320pt layout width
+        // became the view's minimum and pushed the watch page past the screen.
+        // The height is a method, not a closure in this view builder: a
+        // closure here is built as a View and does not return a CGFloat.
+        OfferedWidth(height: offeredHeight) {
+            GeometryReader { geo in
+                let placement = placed(width: max(geo.size.width, 1))
+                canvas(placement, width: geo.size.width)
+                    .frame(width: geo.size.width, height: placement.height, alignment: .topLeading)
+            }
+        }
+        .onAppear { playIntro() }
+        .onChange(of: seed) { _, _ in playIntro() }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(TemperatureRangeLayout.voiceOver(data, unit: unit))
+    }
+
+    private func offeredHeight(_ width: CGFloat) -> CGFloat {
+        placed(width: width).height
+    }
+
+    private func placed(width: CGFloat) -> GaugePlacement {
+        TemperatureRangeLayout.placement(
             data: data,
             style: style,
             unit: unit,
             width: width,
             seed: seed,
-            stackedLabels: dynamicTypeSize.isAccessibilitySize,
-            allowArrow: style == .hero && !dynamicTypeSize.isAccessibilitySize)
-        canvas(placement)
-            .frame(maxWidth: .infinity)
-            .frame(height: placement.height)
-            .background {
-                GeometryReader { geo in
-                    Color.clear.preference(key: GaugeWidthKey.self, value: geo.size.width)
-                }
-            }
-            .onPreferenceChange(GaugeWidthKey.self) { width = max($0, 1) }
-            .onAppear { playIntro() }
-            .onChange(of: seed) { _, _ in playIntro() }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(TemperatureRangeLayout.voiceOver(data, unit: unit))
+            stackedLabels: dynamicTypeSize.isAccessibilitySize)
     }
 
     private var strongContrast: Bool { contrast == .increased || gaugeIncreasedContrast }
@@ -76,36 +84,48 @@ public struct TemperatureRangeGauge: View {
     private var suppressesMotion: Bool { reduceMotion || gaugePreviewReduceMotion }
 
     private func markerFont(width: Double) -> Font {
-        Font.custom(
-            "Permanent Marker",
-            size: TemperatureRangeLayout.markerFontSize(for: width),
-            relativeTo: .callout)
+        let size = TemperatureRangeLayout.markerFontSize(for: width, compact: style.compactNotes)
+        // The watch notes are drawn into a box sized for this exact point size.
+        // `relativeTo` would scale them with the watch's text size and overflow it.
+        // The phone keeps scaling with the title style.
+        if style.compactNotes {
+            return CedarvilleFont.font(size: size, relativeTo: nil)
+        }
+        return CedarvilleFont.font(size: size, relativeTo: .title3)
     }
 
-    private func canvas(_ placement: GaugePlacement) -> some View {
-        let trackOpacity = strongContrast ? 0.30 : 0.16
+    private func temperatureColor(_ celsius: Double) -> Color {
+        let rgb = TemperatureColorScale.color(celsius: celsius)
+        return Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
+    }
+
+    private func canvas(_ placement: GaugePlacement, width: CGFloat) -> some View {
         let markerStroke = style.drawsHandwriting
         let dash: [CGFloat] = markerStroke || strongContrast ? [] : [6, 5]
-        let stroke: CGFloat = markerStroke ? (strongContrast ? 6 : 5) : (strongContrast ? 3 : 2.2)
+        let stroke: CGFloat = markerStroke
+            ? (strongContrast ? (style.compactNotes ? 1.75 : 2.2) : (style.compactNotes ? 1.25 : 1.6))
+            : (strongContrast ? 3 : 2.2)
         let shown = grown ? (placement.barEnd - placement.barStart) : 0
         let shownStart = (placement.barStart + placement.barEnd) / 2 - shown / 2
+        let outlinePad = style.compactNotes ? 3.0 : 5.0
         return ZStack(alignment: .topLeading) {
             Capsule()
-                .fill(Color.white.opacity(trackOpacity))
+                .fill(LinearGradient(
+                    stops: domainGradient(placement),
+                    startPoint: .leading,
+                    endPoint: .trailing))
                 .frame(width: placement.usableWidth, height: style.trackHeight)
                 .offset(x: placement.inset, y: placement.trackTop)
 
-            LinearGradient(stops: gradient(placement), startPoint: .leading, endPoint: .trailing)
-                .frame(width: placement.usableWidth, height: style.trackHeight)
-                .offset(x: placement.inset, y: placement.trackTop)
-                .mask(alignment: .topLeading) {
-                    Capsule()
-                        .frame(width: max(shown, 0), height: style.trackHeight)
-                        .offset(x: shownStart - placement.inset)
-                }
+            Capsule()
+                .stroke(Color.white.opacity(strongContrast ? 1 : 0.94), lineWidth: style.compactNotes ? 1.6 : 2.2)
+                .frame(
+                    width: max(shown + outlinePad, style.trackHeight),
+                    height: style.trackHeight + outlinePad)
+                .offset(x: shownStart - outlinePad / 2, y: placement.trackTop - outlinePad / 2)
 
             if let dot = placement.dot {
-                dotMark
+                dotMark(ring: data.current.map(temperatureColor) ?? .white)
                     .position(x: dot.x, y: dot.y)
                     .animation(animatesDot ? .spring(duration: 0.45) : nil, value: dot.x)
             }
@@ -113,18 +133,22 @@ public struct TemperatureRangeGauge: View {
             GaugeAnnotations(
                 placement: placement,
                 ink: ink.color,
-                hand: style.drawsHandwriting ? markerFont(width: Double(width)) : .body,
+                hand: style.drawsHandwriting ? markerFont(width: Double(max(width, 1))) : .body,
                 dash: dash,
                 stroke: stroke,
-                trim: inkTrim)
+                trim: inkTrim,
+                lowColor: temperatureColor(data.todayLow),
+                highColor: temperatureColor(data.todayHigh),
+                nowColor: data.current.map(temperatureColor) ?? ink.color,
+                rotation: placement.labelRotationDegrees)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private var dotMark: some View {
+    private func dotMark(ring: Color) -> some View {
         ZStack {
             Circle()
-                .fill(weatherBackground)
+                .fill(ring)
                 .frame(width: style.dotDiameter + TemperatureRangeLayout.ringWidth * 2,
                        height: style.dotDiameter + TemperatureRangeLayout.ringWidth * 2)
             Circle()
@@ -137,11 +161,13 @@ public struct TemperatureRangeGauge: View {
         style != .widget && !suppressesMotion
     }
 
-    private func gradient(_ placement: GaugePlacement) -> [Gradient.Stop] {
+    /// The whole track is coloured by the degrees under it. A cold domain stays
+    /// blue. A hot domain stays red. A wide domain runs through yellow.
+    private func domainGradient(_ placement: GaugePlacement) -> [Gradient.Stop] {
         TemperatureColorScale.gradientStops(domain: placement.domain).map { stop in
             Gradient.Stop(
                 color: Color(red: stop.color.red, green: stop.color.green, blue: stop.color.blue),
-                location: stop.location)
+                location: CGFloat(stop.location))
         }
     }
 
@@ -168,7 +194,7 @@ public struct TemperatureRangeGauge: View {
     }
 }
 
-/// Felt-tip historic label, bracket, and the curved current-temperature arrow.
+/// Cursive historic label, hand-drawn bracket, and the current-temperature note.
 struct GaugeAnnotations: View {
     let placement: GaugePlacement
     let ink: Color
@@ -176,6 +202,10 @@ struct GaugeAnnotations: View {
     let dash: [CGFloat]
     let stroke: CGFloat
     let trim: CGFloat
+    let lowColor: Color
+    let highColor: Color
+    let nowColor: Color
+    let rotation: Double
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -187,20 +217,16 @@ struct GaugeAnnotations: View {
                         style: StrokeStyle(lineWidth: stroke, lineCap: .round, lineJoin: .round, dash: dash))
             }
             if let label = placement.historicLabel, let text = placement.historicText {
-                handwritten(text, in: label)
+                handwritten(text, in: label, bias: placement.historicBias)
             }
-            if let arrow = placement.arrow {
-                GaugeCurves(curves: arrow.curves)
-                    .trim(from: 0, to: trim)
+            if let label = placement.nowLabel, let text = placement.nowText {
+                handwritten(text, in: label, color: nowColor, bias: placement.nowBias)
+            }
+            if !placement.nowArrow.isEmpty {
+                GaugeCurves(curves: placement.nowArrow)
                     .stroke(
-                        ink,
-                        style: StrokeStyle(lineWidth: stroke, lineCap: .round, lineJoin: .round, dash: dash))
-                GaugeChevron(a: arrow.tip, b: arrow.chevronLeft, c: arrow.chevronRight)
-                    .stroke(ink, style: StrokeStyle(lineWidth: stroke, lineCap: .round, lineJoin: .round))
-                    .opacity(trim > 0.95 ? 1 : 0)
-                if let text = placement.nowText {
-                    handwritten(text, in: arrow.label)
-                }
+                        nowColor,
+                        style: StrokeStyle(lineWidth: 1.15, lineCap: .round, lineJoin: .round))
             }
             valueLabels
         }
@@ -209,30 +235,33 @@ struct GaugeAnnotations: View {
     @ViewBuilder
     private var valueLabels: some View {
         if let combined = placement.combinedLabel {
-            value("\(placement.lowText)–\(placement.highText)", in: combined)
+            value("\(placement.lowText)–\(placement.highText)", in: combined, color: lowColor)
         } else {
             if let low = placement.lowLabel {
-                value(placement.lowText, in: low)
+                value(placement.lowText, in: low, color: lowColor)
             }
             if let high = placement.highLabel {
-                value(placement.highText, in: high)
+                value(placement.highText, in: high, color: highColor)
             }
         }
     }
 
-    private func handwritten(_ text: String, in rect: GaugeRect) -> some View {
+    private func handwritten(_ text: String, in rect: GaugeRect, color: Color? = nil, bias: Double = 0) -> some View {
         Text(text)
             .font(hand)
-            .foregroundStyle(ink)
-            .fixedSize()
-            .position(x: rect.midX, y: rect.midY)
+            .foregroundStyle(color ?? ink)
+            .lineLimit(1)
+            .minimumScaleFactor(0.5)
+            .frame(width: rect.width, height: rect.height)
+            .rotationEffect(.degrees(rotation))
+            .position(x: rect.midX, y: rect.midY + bias)
     }
 
-    private func value(_ text: String, in rect: GaugeRect) -> some View {
+    private func value(_ text: String, in rect: GaugeRect, color: Color) -> some View {
         Text(text)
             .font(.body.weight(.semibold))
             .monospacedDigit()
-            .foregroundStyle(ink)
+            .foregroundStyle(color)
             .position(x: rect.midX, y: rect.midY)
     }
 }
@@ -249,20 +278,6 @@ struct GaugeCurves: Shape {
                 control1: CGPoint(x: curve.c1.x, y: curve.c1.y),
                 control2: CGPoint(x: curve.c2.x, y: curve.c2.y))
         }
-        return path
-    }
-}
-
-struct GaugeChevron: Shape {
-    var a: GaugePoint
-    var b: GaugePoint
-    var c: GaugePoint
-
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        path.move(to: CGPoint(x: b.x, y: b.y))
-        path.addLine(to: CGPoint(x: a.x, y: a.y))
-        path.addLine(to: CGPoint(x: c.x, y: c.y))
         return path
     }
 }
@@ -293,10 +308,45 @@ extension EnvironmentValues {
     }
 }
 
-private struct GaugeWidthKey: PreferenceKey {
-    static var defaultValue: CGFloat = 320
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
+/// Cedarville's PostScript name is `Cedarville-Cursive`. Asking for the
+/// family name "Cedarville Cursive" resolves in the simulator and falls
+/// back to the system font on a watch.
+enum CedarvilleFont {
+    private static let registerOnce: Void = {
+        let bundle = Bundle.main
+        let urls = [
+            bundle.url(forResource: "Cedarville-Cursive", withExtension: "ttf", subdirectory: "Fonts"),
+            bundle.url(forResource: "Cedarville-Cursive", withExtension: "ttf")
+        ].compactMap { $0 }
+        for url in urls {
+            CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+        }
+    }()
+
+    static func font(size: CGFloat, relativeTo style: Font.TextStyle?) -> Font {
+        _ = registerOnce
+        if let style {
+            return Font.custom("Cedarville-Cursive", size: size, relativeTo: style)
+        }
+        return Font.custom("Cedarville-Cursive", size: size)
+    }
+}
+
+/// Sizes itself to the width it is offered, and to the height of a gauge
+/// laid out at that width. The child's own ideal width is ignored, so a
+/// 320pt drawing cannot make a watch page wider than the screen.
+private struct OfferedWidth: Layout {
+    var height: (CGFloat) -> CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 0
+        return CGSize(width: width, height: width > 1 ? height(width) : 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(
+            at: CGPoint(x: bounds.minX, y: bounds.minY),
+            proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
     }
 }
 
