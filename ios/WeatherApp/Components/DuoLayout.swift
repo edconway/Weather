@@ -67,10 +67,56 @@ struct DuoMetrics: Equatable {
     var occlusion = DuoPadding.zero
 }
 
-struct DuoMetricsKey: PreferenceKey {
-    static var defaultValue = DuoMetrics()
-    static func reduce(value: inout DuoMetrics, nextValue: () -> DuoMetrics) {
-        value = nextValue()
+/// Reads the hinge and reports only when something changes. The repeated
+/// reading lives in this empty view, so it does not redraw the page.
+///
+/// The first layout passes report no regions, and a fold from flat to book can
+/// change the hinge without changing the size. So this reads for three seconds
+/// after each resize or return to the app, and keeps going only on a display
+/// that has a hinge.
+struct DuoMetricsReader: View {
+    let onChange: (DuoMetrics) -> Void
+
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var probe = 0
+    @State private var hasFold = false
+
+    private struct Trigger: Equatable {
+        var size: CGSize
+        var active: Bool
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let _ = probe
+            let metrics = Self.metrics(in: geo)
+            Color.clear
+                .onChange(of: metrics, initial: true) { _, new in
+                    hasFold = new.fold != nil
+                    onChange(new)
+                }
+                .task(id: Trigger(size: geo.size, active: scenePhase == .active)) {
+                    var reads = 0
+                    while scenePhase == .active, reads < 12 || hasFold {
+                        try? await Task.sleep(for: .milliseconds(250))
+                        if Task.isCancelled { return }
+                        reads += 1
+                        probe += 1
+                    }
+                }
+        }
+    }
+
+    private static func metrics(in geo: GeometryProxy) -> DuoMetrics {
+        let reading = DuoFold.reading(in: geo)
+        return DuoMetrics(
+            size: geo.size,
+            fold: reading.division,
+            hingeSeparates: reading.hingeSeparates,
+            occlusion: DuoOcclusionLayout.padding(
+                frames: reading.occlusions,
+                containerWidth: Double(geo.size.width),
+                containerHeight: Double(geo.size.height)))
     }
 }
 

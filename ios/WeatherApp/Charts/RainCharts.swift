@@ -45,7 +45,7 @@ struct HourlyRainChart: View {
     private var readout: ChartReadout {
         let point = selected ?? nowPoint
         guard let point else { return .placeholder }
-        let primary = formatter.precipitationCompact(point.precipitation)
+        let primary = formatter.precipitation(point.precipitation)
         let when: String
         if selected == nil || point.date == nowDate {
             when = "Now"
@@ -184,7 +184,7 @@ struct DailyRainChart: View {
     private var readout: ChartReadout {
         let point = selected ?? todayPoint ?? points.first
         guard let point else { return .placeholder }
-        let primary = formatter.precipitationCompact(point.precipitation)
+        let primary = formatter.precipitation(point.precipitation)
         let when = selected == nil && point.isToday
             ? "Today"
             : point.label(timeZone: timeZone)

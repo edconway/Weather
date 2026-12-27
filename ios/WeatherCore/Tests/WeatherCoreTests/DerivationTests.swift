@@ -140,6 +140,13 @@ final class DerivationTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(normals[0].p90Mm, normals[0].histMedianMm)
         XCTAssertTrue((0...1).contains(normals[0].wetDayProbability))
         XCTAssertEqual(normals[0].classification, .dry, "0 mm forecast")
+
+        let past = DailyRainDeriver.derivePast(
+            forecast: forecast, climatology: climatology, todayIndex: conditions.todayIndex)
+        XCTAssertEqual(past.count, 7)
+        XCTAssertEqual(past.first?.date, "2026-07-29")
+        XCTAssertEqual(past.last?.date, "2026-08-04")
+        XCTAssertGreaterThan(past[0].histMeanMm, 0)
     }
 
     func testDailyRainStatisticsOnAKnownPool() {

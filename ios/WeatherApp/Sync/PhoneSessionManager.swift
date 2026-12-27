@@ -34,9 +34,14 @@ final class PhoneSessionManager: NSObject, WCSessionDelegate {
     /// identical to the last one is dropped.
     func send(_ payload: WatchSyncPayload) {
         guard !payload.isEmpty else { return }
+        let rain = payload.rainNow
+        let rainTag = rain.map {
+            "\($0.fetchedAt.timeIntervalSince1970),\($0.minutes.count),"
+                + "\($0.minutes.map(\.intensityMillimetresPerHour).max() ?? 0)"
+        } ?? "dry"
         let descriptor = "\(payload.latitude),\(payload.longitude),\(payload.imperial),"
             + "\(payload.dailyAvg.count),\(payload.monthlyNormals.count),"
-            + "\(payload.wbAvgByHour.count),\(payload.tempAvgByHour.count)"
+            + "\(payload.wbAvgByHour.count),\(payload.tempAvgByHour.count),\(rainTag)"
         guard descriptor != lastSentDescriptor else { return }
 
         guard let context = try? WatchSyncEnvelope.encode(payload) else { return }

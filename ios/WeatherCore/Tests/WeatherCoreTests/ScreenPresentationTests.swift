@@ -175,7 +175,7 @@ final class ScreenPresentationTests: XCTestCase {
         XCTAssertEqual(outlook.sourceCaption, "Open-Meteo · hourly estimate")
     }
 
-    func testTodayRangePlacesNowInsideTheTrack() {
+    func testTodayRangePlacesNowInsideTheTrack() throws {
         let hours = ["2026-08-05T14:00"]
         let forecast = forecast(
             hours: hours, temps: [16], precip: [0], highs: [22], lows: [10])
@@ -221,6 +221,62 @@ final class ScreenPresentationTests: XCTestCase {
         XCTAssertEqual(totals.last7, 4)
         XCTAssertEqual(totals.next7, 7)
         XCTAssertNil(totals.lastNormal)
+    }
+
+    func testRainTotalsNeverCallAMissingNormalDry() {
+        let dates = (1...12).map { String(format: "2026-08-%02d", $0) }
+        let forecast = forecast(
+            hours: ["2026-08-05T14:00"], temps: [18], precip: [0],
+            dailyDates: dates, dailyPrecip: dates.map { _ in 5 })
+        let conditions = CurrentConditions(forecast: forecast, now: now(14))
+        func rows(_ dates: ArraySlice<String>) -> [DailyRainNormal] {
+            dates.map {
+                DailyRainNormal(
+                    date: $0, forecastMm: 5, probabilityMax: nil, histMeanMm: 2,
+                    histMedianMm: 1, wetDayProbability: 0.5, p90Mm: 6)
+            }
+        }
+        // Only today onward is known, which used to total 0 for last week.
+        let ahead = ScreenPresentation.rainTotals(
+            forecast: forecast, conditions: conditions, dailyRain: rows(dates[4..<11]))
+        XCTAssertNil(ahead.lastNormal)
+        XCTAssertEqual(ahead.nextNormal, 14)
+        let both = ScreenPresentation.rainTotals(
+            forecast: forecast, conditions: conditions,
+            dailyRain: rows(dates[4..<11]), pastRain: rows(dates[0..<4]))
+        XCTAssertEqual(both.lastNormal, 8)
+        XCTAssertEqual(both.last7, 20)
+    }
+
+    func testDayComparisonIsLikeForLikeInBothUnits() throws {
+        // 12/6 against a normal 10/5. The high alone is 4.5 over the middle.
+        let delta = try XCTUnwrap(DayComparison.delta(
+            high: 12, low: 6, normalHigh: 10, normalLow: 5))
+        XCTAssertEqual(delta, 1.5, accuracy: 1e-9)
+        XCTAssertNil(DayComparison.delta(high: 12, low: nil, normalHigh: 10, normalLow: 5))
+        let metric = UnitFormatter(imperial: false), imperial = UnitFormatter(imperial: true)
+        XCTAssertEqual(DayComparison.phrase(delta: 3, formatter: metric), "3° warmer than normal")
+        XCTAssertEqual(DayComparison.phrase(delta: -3, formatter: imperial), "5° colder than normal")
+        XCTAssertEqual(DayComparison.phrase(delta: 0.2, formatter: metric), "near normal")
+    }
+
+    func testRainScaleHoldsStillBelowADownpour() {
+        XCTAssertEqual(RainRateScale(peak: 0.4).top, 10)
+        XCTAssertEqual(RainRateScale(peak: 9).top, 10)
+        XCTAssertEqual(RainRateScale(peak: 32).top, 32)
+        let bands = RainRateScale(peak: 32).bands
+        XCTAssertEqual(bands.map(\.name), ["Light", "Moderate", "Heavy"])
+        XCTAssertLessThan(bands[0].middle, RainRateScale.moderateFrom)
+        XCTAssertGreaterThan(bands[2].middle, RainRateScale.heavyFrom)
+        XCTAssertLessThan(bands[2].middle, 32)
+    }
+
+    func testWetBulbCopyConvertsItsThreshold() {
+        let forecast = forecast(hours: ["2026-08-05T14:00"], temps: [16], precip: [0], wetBulb: [10])
+        let detail = ScreenPresentation.wetBulbHiddenDetail(
+            conditions: CurrentConditions(forecast: forecast, now: now(14)),
+            hourlyNormals: nil, formatter: UnitFormatter(imperial: true))
+        XCTAssertEqual(detail, "Charts hidden while it stays under 59°.")
     }
 
     func testWetBulbCollapseCopyUsesTheHourlyNormal() {

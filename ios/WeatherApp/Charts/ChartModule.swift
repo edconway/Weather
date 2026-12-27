@@ -50,7 +50,8 @@ struct ChartModule<Chart: View, Detail: View>: View {
             .accessibilityAddTraits(onOpenDetail == nil ? [] : .isButton)
             .accessibilityHint(onOpenDetail == nil ? "" : "Shows a larger chart")
 
-            chart()
+            // Room for the NOW / TODAY capsule, which sits above the plot.
+            chart().padding(.top, 10)
 
             if !legend.isEmpty {
                 ChartLegendRow(items: legend)
@@ -128,6 +129,8 @@ struct ChartLegendRow: View {
             }
             Spacer(minLength: 0)
         }
+        // A key has to stay on one line to be read against the plot.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(items.map(\.label).joined(separator: ", "))
     }

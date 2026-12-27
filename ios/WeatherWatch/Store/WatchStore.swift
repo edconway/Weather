@@ -72,6 +72,16 @@ final class WatchStore {
 
     var hasContext: Bool { applicablePayload?.tempBand != nil }
 
+    /// WeatherKit rain page. Nil unless the phone is showing falling rain
+    /// for this place, the same minutes the iPhone draws. The simulator
+    /// launch argument `-WatchRainPreview` substitutes a sample series.
+    var currentRain: WatchRainNow? {
+        if WatchRainPreview.isEnabled {
+            return WatchRainPreview.sample(now: now())
+        }
+        return WatchRainGate.page(payload: syncedPayload, location: location, now: now())
+    }
+
     /// Today's range for the watch gauge. Temperatures already on the watch:
     /// the forecast's low, high, and current reading, plus the phone-synced
     /// normal when it is for this place. The watch does not call WeatherKit.
@@ -215,20 +225,30 @@ final class WatchStore {
 
     // MARK: - Boot (§9.1)
 
-    /// Cached last location → fresh fix → phone-synced location → empty state.
+    /// Cached last location → phone-synced location → fresh fix → empty state.
     func boot() async {
         if let cached = await cache.readFresh(WeatherLocation.self, kind: .lastLocation) {
             location = cached
             await loadForecast(for: cached)
         }
         await restoreSyncedPayload()
+        // Show the phone's place while the watch finds its own, which can wait
+        // on the permission prompt.
+        if location == nil, let synced = syncedPayload?.location {
+            location = synced
+            await loadForecast(for: synced)
+        }
 
         if let fix = await locationProvider.currentLocation() {
             let previous = location
-            let resolved = WeatherLocation(
+            let here = WeatherLocation(
                 latitude: fix.coordinate.latitude, longitude: fix.coordinate.longitude,
+                name: "", source: .geo)
+            let movedElsewhere = here.cacheKey != previous?.cacheKey
+            // The old name belongs to the old place. Blank means "look it up" below.
+            let resolved = movedElsewhere ? here : WeatherLocation(
+                latitude: here.latitude, longitude: here.longitude,
                 name: previous?.name ?? "", source: .geo)
-            let movedElsewhere = resolved.cacheKey != previous?.cacheKey
             if movedElsewhere {
                 location = resolved
                 await loadForecast(for: resolved)
@@ -247,9 +267,6 @@ final class WatchStore {
                 location = named
                 await cache.write(named, kind: .lastLocation)
             }
-        } else if location == nil, let synced = syncedPayload?.location {
-            location = synced
-            await loadForecast(for: synced)
         }
 
         if location == nil {
@@ -258,17 +275,22 @@ final class WatchStore {
     }
 
     func refresh() async {
-        guard let location else { return }
-        await loadForecast(for: location, force: true)
+        guard let location else {
+            // Location may have been allowed since. Boot looks for it again.
+            if phase == .needsLocation { await boot() }
+            return
+        }
+        await loadForecast(for: location)
     }
 
-    private func loadForecast(for target: WeatherLocation, force: Bool = false) async {
+    private func loadForecast(for target: WeatherLocation) async {
         currentKey = target.cacheKey
-        if !force,
-           let cached = await cache.readFresh(
+        // The last reading stays up while the request runs. A fresh cache used
+        // to return here, so opening the app showed the previous temperatures
+        // and never asked for new ones.
+        if let cached = await cache.readIgnoringExpiry(
             ForecastResponse.self, kind: .forecast, location: target) {
-            apply(cached, for: target)
-            return
+            apply(cached.value, for: target)
         }
         do {
             let response = try await client.forecast(
@@ -280,7 +302,8 @@ final class WatchStore {
         } catch {
             guard currentKey == target.cacheKey else { return }
             // Any cached copy beats an error on a glanceable device.
-            if let stale = await cache.readIgnoringExpiry(
+            if forecast == nil,
+               let stale = await cache.readIgnoringExpiry(
                 ForecastResponse.self, kind: .forecast, location: target) {
                 apply(stale.value, for: target)
             } else if forecast == nil {

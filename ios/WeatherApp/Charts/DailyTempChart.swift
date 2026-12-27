@@ -86,20 +86,12 @@ struct DailyTempChart: View {
             : point.label(timeZone: timeZone)
         let tag = point.isPast ? " · actual" : ""
 
-        if let top = normalHigh(point), let bottom = normalLow(point),
-           let hi = high(point) {
-            let midNormal = (top + bottom) / 2
-            let delta = hi - midNormal
-            let absDelta = formatter.temperatureShort(abs(delta))
-            if abs(delta) <= 0.5 {
-                return ChartReadout(
-                    primary: "\(highText) / \(lowText)",
-                    context: "\(when)\(tag) · near normal")
-            }
-            let relation = delta > 0 ? "warmer" : "colder"
+        if let delta = DayComparison.delta(
+            high: high(point), low: low(point),
+            normalHigh: normalHigh(point), normalLow: normalLow(point)) {
             return ChartReadout(
                 primary: "\(highText) / \(lowText)",
-                context: "\(when)\(tag) · \(absDelta) \(relation) than normal")
+                context: "\(when)\(tag) · \(DayComparison.phrase(delta: delta, formatter: formatter))")
         }
         return ChartReadout(
             primary: "\(highText) / \(lowText)",

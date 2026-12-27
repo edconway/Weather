@@ -93,6 +93,7 @@ struct SectionSegmentBar: View {
         }
         .padding(3)
         .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Jump to section")
     }
@@ -140,6 +141,7 @@ struct PinnedHeader: View {
         .padding(.top, 4)
         .padding(.bottom, 8)
         .background(.regularMaterial)
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
     }
 }
 
