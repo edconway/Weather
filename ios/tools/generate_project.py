@@ -35,8 +35,12 @@ BUNDLE_WATCH = "uk.co.materialworld.weatherworld.watchkitapp"
 BUNDLE_WATCH_WIDGETS = "uk.co.materialworld.weatherworld.watchkitapp.widgets"
 BUNDLE_IOS_WIDGETS = "uk.co.materialworld.weatherworld.widgets"
 
+# The iPhone app needs iOS 27.1 for the Duo reserved-region APIs. The iPhone
+# widgets do not use them and stay on the project-wide minimum.
+IOS_APP_MIN = "27.1"
 IOS_MIN = "17.0"
-WATCH_MIN = "10.0"
+# Targeting watchOS 11 fills the glass; watchOS 10 draws the app letterboxed.
+WATCH_MIN = "11.0"
 
 _seen = {}
 
@@ -94,7 +98,7 @@ APP = Target(
         "INFOPLIST_FILE": "Support/WeatherApp-Info.plist",
         "CODE_SIGN_ENTITLEMENTS": "Support/WeatherApp.entitlements",
         "TARGETED_DEVICE_FAMILY": '"1,2"',
-        "IPHONEOS_DEPLOYMENT_TARGET": IOS_MIN,
+        "IPHONEOS_DEPLOYMENT_TARGET": IOS_APP_MIN,
         "PRODUCT_NAME": '"Weather World"',
         "INFOPLIST_KEY_UILaunchScreen_Generation": "YES",
         "INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone":
